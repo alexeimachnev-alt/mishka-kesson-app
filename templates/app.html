@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>Склад МИШКА</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin=""/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <style>
     :root {
       --bg: #17212b;
@@ -236,6 +238,44 @@
       border: 1px solid var(--border); text-align: left; margin-bottom: 20px;
     }
     .receipt-badge { background: #1c3d28; color: #4ade80; padding: 6px 12px; border-radius: 20px; font-size: 12px; display: inline-block; font-weight: 700; margin-bottom: 8px; }
+
+    /* Интерактивная карта и расчёт доставки по дорогам */
+    .addr-search-wrap { position: relative; margin-bottom: 8px; }
+    .addr-search-row { display: flex; gap: 6px; align-items: stretch; }
+    .addr-search-row input { margin-bottom: 0 !important; flex: 1; }
+    .addr-action-btn {
+      padding: 0 12px; border-radius: 9px; border: 1px solid #365070;
+      background: #24354a; color: #71b1ff; font-weight: 700; font-size: 0.85rem;
+      cursor: pointer; white-space: nowrap; display: flex; align-items: center; justify-content: center;
+    }
+    .addr-action-btn:hover { background: #2d425c; }
+    .addr-suggest-list {
+      position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 1200;
+      background: #1b2430; border: 1px solid #38bdf8; border-radius: 10px;
+      max-height: 210px; overflow-y: auto; box-shadow: 0 8px 24px rgba(0,0,0,0.6);
+      display: none;
+    }
+    .addr-suggest-item {
+      padding: 9px 11px; font-size: 0.82rem; color: #e2e8f0; cursor: pointer;
+      border-bottom: 1px solid rgba(255,255,255,0.07); line-height: 1.3;
+    }
+    .addr-suggest-item:last-child { border-bottom: none; }
+    .addr-suggest-item:hover { background: #24354a; color: #ffffff; }
+    #deliveryMapWrap {
+      position: relative; width: 100%; height: 270px; border-radius: 10px;
+      overflow: hidden; border: 1.5px solid #365070; margin-bottom: 8px; background: #111820;
+    }
+    #deliveryMap { width: 100%; height: 100%; z-index: 1; }
+    .delivery-quote-card {
+      background: #16222f; border: 1px solid #2e7a4b; border-radius: 10px;
+      padding: 10px 12px; margin-bottom: 10px; font-size: 0.82rem; line-height: 1.45;
+    }
+    .delivery-quote-card.pending { border-color: #365070; color: #94a3b8; }
+    .delivery-quote-card.loading { border-color: #38bdf8; color: #93c5fd; }
+    .delivery-quote-card.error { border-color: #eb5757; background: #2b181c; color: #fca5a5; }
+    .delivery-quote-price { font-size: 1rem; font-weight: 800; color: #4ade80; margin-top: 4px; }
+    .delivery-sub-note { font-size: 0.75rem; color: #93c5fd; margin-top: 4px; text-align: right; }
+
   </style>
 </head>
 <body>
@@ -711,6 +751,7 @@
         <span id="lblTotalText">ИТОГО К ОПЛАТЕ:</span>
         <span id="kesson-total">0.00 ₽</span>
       </div>
+      <div id="materialsDeliveryNote" class="delivery-sub-note" style="display:none;"></div>
     </div>
   </div>
 
@@ -737,6 +778,7 @@
         <span style="color:#fde047;">ИТОГО РАБОТЫ:</span>
         <span id="worksTotalSum" style="color:#fde047;">0.00 ₽</span>
       </div>
+      <div id="worksDeliveryNote" class="delivery-sub-note" style="display:none;"></div>
     </div>
   </div>
 
@@ -771,14 +813,34 @@
       </div>
     </div>
 
-    <!-- Блок адреса: в материалах при доставке, а в РАБОТАХ - ВСЕГДА (без поля склада!) -->
+    <!-- Блок адреса и карты: в материалах при доставке, а в РАБОТАХ и КОМБО — ВСЕГДА -->
     <div id="deliveryBox" style="display: none;">
       <label id="lblDeliveryAddress">Точный адрес проведения работ / доставки:</label>
-      <input type="text" id="deliveryAddress" placeholder="МО, Дмитровский р-н, д. Подосинки, уч. 12...">
-      <label id="lblDeliveryTime">Желаемая дата и время выезда бригады:</label>
+      <div class="addr-search-wrap">
+        <div class="addr-search-row">
+          <input type="text" id="deliveryAddress" placeholder="Введите адрес или поставьте точку на карте..." autocomplete="off" oninput="onDeliveryAddressInput(this.value)">
+          <button type="button" class="addr-action-btn" title="Найти адрес на карте" onclick="findAddressOnMap()">🔍</button>
+          <button type="button" class="addr-action-btn" title="Моё местоположение" onclick="locateUserOnMap()">📍</button>
+        </div>
+        <div id="addrSuggestList" class="addr-suggest-list"></div>
+      </div>
+
+      <div style="font-size:0.75rem; color:#93c5fd; margin-bottom:6px;">
+        👇 Нажмите на карту или перетащите маркер — рассчитаем километраж <b>строго по дорогам</b> от склада (п. Некрасовский):
+      </div>
+      <div id="deliveryMapWrap">
+        <div id="deliveryMap"></div>
+      </div>
+
+      <div id="deliveryQuoteCard" class="delivery-quote-card pending">
+        🛣 Поставьте точку на карте или выберите адрес из поиска.<br>
+        Тариф: <b>3 000 ₽ подача + 55 ₽/км</b> (по автомобильным дорогам).
+      </div>
+
+      <label id="lblDeliveryTime">Желаемая дата и время выезда бригады / доставки:</label>
       <input type="text" id="deliveryTime" placeholder="Завтра с 10:00 до 14:00">
       <div id="worksDistanceHint" style="display:none; font-size:0.75rem; color:#94a3b8; margin-top:2px;">
-        * Выезд бригады до 150 км от базы (туда и обратно) входит в стоимость, далее 15 ₽/км.
+        * Доставка и выезд бригады считаются строго по дорогам от склада (п. Некрасовский): подача 3 000 ₽ + 55 ₽/км.
       </div>
     </div>
   </div>
@@ -938,15 +1000,24 @@
         if (deliveryBox) deliveryBox.style.display = 'block';
         const hint = document.getElementById('worksDistanceHint');
         if (hint) hint.style.display = 'block';
+        setTimeout(() => initOrRefreshDeliveryMap(), 120);
+        refreshAllTotalsWithDelivery();
         return;
       }
       if (currentOrderMode === 'works') {
         if (matWrap) matWrap.style.display = 'none';
         if (deliveryBox) deliveryBox.style.display = 'block';
+        setTimeout(() => initOrRefreshDeliveryMap(), 120);
+        refreshAllTotalsWithDelivery();
         return;
       }
       if (pickupBox) pickupBox.style.display = isDelivery ? 'none' : 'block';
-      if (deliveryBox) deliveryBox.style.display = (isDelivery || needsWorksAddress) ? 'block' : 'none';
+      const showDel = (isDelivery || needsWorksAddress);
+      if (deliveryBox) deliveryBox.style.display = showDel ? 'block' : 'none';
+      if (showDel) {
+        setTimeout(() => initOrRefreshDeliveryMap(), 120);
+      }
+      refreshAllTotalsWithDelivery();
     }
 
     function getWorksSubtotal() {
@@ -1002,7 +1073,8 @@
       }
       const goodsSum = currentTotal || 0;
       const worksSum = getWorksSubtotal();
-      const grand = goodsSum + worksSum;
+      const delPrice = getActiveDeliveryPrice();
+      const grand = goodsSum + worksSum + delPrice;
       if (combinedCard) combinedCard.style.display = 'block';
       const gEl = document.getElementById('combinedGrandTotal');
       if (gEl) {
@@ -1010,7 +1082,11 @@
       }
       const bEl = document.getElementById('combinedBreakdown');
       if (bEl) {
-        bEl.innerText = `Оборудование: ${goodsSum.toLocaleString('ru-RU', {minimumFractionDigits: 2})} ₽ · Работы: ${worksSum.toLocaleString('ru-RU', {minimumFractionDigits: 2})} ₽`;
+        let br = `Оборудование: ${goodsSum.toLocaleString('ru-RU', {minimumFractionDigits: 2})} ₽ · Работы: ${worksSum.toLocaleString('ru-RU', {minimumFractionDigits: 2})} ₽`;
+        if (delPrice > 0 && deliveryQuote) {
+          br += ` · Доставка/выезд (${deliveryQuote.distance_km_billed} км): ${delPrice.toLocaleString('ru-RU')} ₽`;
+        }
+        bEl.innerText = br;
       }
     }
 
@@ -1724,7 +1800,17 @@
       html += '</div>';
 
       document.getElementById('spec-list').innerHTML = html;
-      document.getElementById('kesson-total').innerText = currentTotal.toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
+      const matDel = (currentOrderMode === 'materials') ? getActiveDeliveryPrice() : 0;
+      document.getElementById('kesson-total').innerText = (currentTotal + matDel).toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
+      const matNote = document.getElementById('materialsDeliveryNote');
+      if (matNote) {
+        if (matDel > 0 && deliveryQuote) {
+          matNote.style.display = 'block';
+          matNote.innerText = `Включая доставку по дорогам (${deliveryQuote.distance_km_billed} км): +${matDel.toLocaleString('ru-RU')} ₽`;
+        } else {
+          matNote.style.display = 'none';
+        }
+      }
       updateGrandTotal();
     }
 
@@ -1835,6 +1921,21 @@
         const tankEl = document.getElementById('chosen_tank');
         const pumpEl = document.getElementById('chosen_pump');
 
+        const chargeDelivery = isDeliveryFeeActive();
+        if (chargeDelivery && !deliveryQuote) {
+          const addrTry = document.getElementById('deliveryAddress').value.trim();
+          if (addrTry) {
+            await calculateDeliveryByAddress(addrTry);
+          }
+        }
+        if (chargeDelivery && !deliveryQuote) {
+          alert('Пожалуйста, поставьте точку на карте или найдите адрес, чтобы рассчитать доставку по дорогам (3 000 ₽ + 55 ₽/км).');
+          return;
+        }
+        const activeDelPrice = chargeDelivery ? getActiveDeliveryPrice() : 0;
+        const finalTotalAmount = totalAmount + activeDelPrice;
+        const cleanAddrText = document.getElementById('deliveryAddress').value.trim();
+
         const payload = {
           mode: currentOrderMode === 'works' ? 'works' : (currentOrderMode === 'combined' ? 'combined' : activeTab),
           include_goods: wantGoods && goodsOk,
@@ -1847,6 +1948,17 @@
           phone: phone,
           delivery_type: deliveryType,
           delivery_info: deliveryDetails,
+          charge_delivery_fee: chargeDelivery,
+          delivery_address: chargeDelivery ? cleanAddrText : '',
+          delivery_lat: (chargeDelivery && deliveryQuote) ? deliveryQuote.delivery_lat : null,
+          delivery_lon: (chargeDelivery && deliveryQuote) ? deliveryQuote.delivery_lon : null,
+          delivery_distance_km: (chargeDelivery && deliveryQuote) ? deliveryQuote.distance_km_billed : null,
+          delivery_distance_km_billed: (chargeDelivery && deliveryQuote) ? deliveryQuote.distance_km_billed : null,
+          delivery_distance_km_raw: (chargeDelivery && deliveryQuote) ? deliveryQuote.distance_km_raw : null,
+          delivery_price: activeDelPrice,
+          delivery_base_rub: (chargeDelivery && deliveryQuote) ? deliveryQuote.base_rub : 3000,
+          delivery_per_km_rub: (chargeDelivery && deliveryQuote) ? deliveryQuote.per_km_rub : 55,
+          yandex_navi_url: (chargeDelivery && deliveryQuote) ? deliveryQuote.yandex_navi_url : null,
           user_id: tgUserId,
           worker_tag: tgUserTag,
           equip_type: equipEl ? equipEl.value : 'kesson_vfd',
@@ -1864,7 +1976,7 @@
           heat_cable_length: parseFloat(document.getElementById('heat_cable_length')?.value || 3) || 3,
           include_adapter_hydrants: document.getElementById('include_adapter_hydrants')?.checked || false,
           items: itemsToOrder,
-          total: totalAmount
+          total: finalTotalAmount
         };
 
         if (btn) {
@@ -2103,6 +2215,7 @@
         const delBox = document.getElementById('deliveryBox');
         if (delBox) delBox.style.display = 'block';
         renderWorksList();
+        setTimeout(() => initOrRefreshDeliveryMap(), 120);
       } else {
         if (contMat) contMat.style.display = 'block';
         if (contWorks) contWorks.style.display = 'block';
@@ -2193,8 +2306,18 @@
         const adjPrice = Math.round(w.price * factor * 100) / 100;
         sum += q * adjPrice;
       });
+      const worksDel = (currentOrderMode === 'works') ? getActiveDeliveryPrice() : 0;
       const el = document.getElementById('worksTotalSum');
-      if (el) el.innerText = sum.toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
+      if (el) el.innerText = (sum + worksDel).toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
+      const wNote = document.getElementById('worksDeliveryNote');
+      if (wNote) {
+        if (worksDel > 0 && deliveryQuote) {
+          wNote.style.display = 'block';
+          wNote.innerText = `Включая выезд бригады по дорогам (${deliveryQuote.distance_km_billed} км): +${worksDel.toLocaleString('ru-RU')} ₽`;
+        } else {
+          wNote.style.display = 'none';
+        }
+      }
       updateGrandTotal();
     }
 
@@ -3064,6 +3187,347 @@
       calcWell(true);
       loadServerConfigAndInit();
     }
+
+
+    // =========================================================================
+    // ИНТЕРАКТИВНАЯ КАРТА И РАСЧЁТ ДОСТАВКИ ПО ДОРОГАМ (3000 ₽ + 55 ₽/КМ)
+    // =========================================================================
+    const WAREHOUSE_COORDS = [56.047416, 37.538633];
+    let deliveryMap = null;
+    let warehouseMarker = null;
+    let clientMarker = null;
+    let routeLine = null;
+    let deliveryQuote = null;
+    let suggestTimer = null;
+    let lastRequestedCoords = null;
+
+    function isDeliveryFeeActive() {
+      if (currentOrderMode === 'works' || currentOrderMode === 'combined') return true;
+      const logSel = document.getElementById('logisticsType');
+      return logSel && logSel.value === 'delivery';
+    }
+
+    function getActiveDeliveryPrice() {
+      if (!isDeliveryFeeActive() || !deliveryQuote) return 0;
+      const p = parseFloat(deliveryQuote.delivery_price || 0);
+      return Number.isFinite(p) && p > 0 ? p : 0;
+    }
+
+    function refreshAllTotalsWithDelivery() {
+      const matDel = (currentOrderMode === 'materials') ? getActiveDeliveryPrice() : 0;
+      const kTot = document.getElementById('kesson-total');
+      if (kTot) {
+        kTot.innerText = ((currentTotal || 0) + matDel).toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
+      }
+      const matNote = document.getElementById('materialsDeliveryNote');
+      if (matNote) {
+        if (matDel > 0 && deliveryQuote) {
+          matNote.style.display = 'block';
+          matNote.innerText = `Включая доставку по дорогам (${deliveryQuote.distance_km_billed} км): +${matDel.toLocaleString('ru-RU')} ₽`;
+        } else {
+          matNote.style.display = 'none';
+        }
+      }
+      const worksDel = (currentOrderMode === 'works') ? getActiveDeliveryPrice() : 0;
+      const wSum = getWorksSubtotal();
+      const wTot = document.getElementById('worksTotalSum');
+      if (wTot) {
+        wTot.innerText = (wSum + worksDel).toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
+      }
+      const wNote = document.getElementById('worksDeliveryNote');
+      if (wNote) {
+        if (worksDel > 0 && deliveryQuote) {
+          wNote.style.display = 'block';
+          wNote.innerText = `Включая выезд бригады по дорогам (${deliveryQuote.distance_km_billed} км): +${worksDel.toLocaleString('ru-RU')} ₽`;
+        } else {
+          wNote.style.display = 'none';
+        }
+      }
+      updateGrandTotal();
+    }
+
+    function initOrRefreshDeliveryMap() {
+      if (typeof L === 'undefined') return;
+      const mapEl = document.getElementById('deliveryMap');
+      if (!mapEl) return;
+
+      if (!deliveryMap) {
+        deliveryMap = L.map('deliveryMap', {
+          center: WAREHOUSE_COORDS,
+          zoom: 10,
+          zoomControl: true
+        });
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 18,
+          attribution: '&copy; OpenStreetMap'
+        }).addTo(deliveryMap);
+
+        warehouseMarker = L.circleMarker(WAREHOUSE_COORDS, {
+          radius: 9,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: '#2ea6ff',
+          fillOpacity: 1
+        }).addTo(deliveryMap).bindPopup('<b>📦 Склад «МИШКА»</b><br>п. Некрасовский');
+
+        deliveryMap.on('click', function(e) {
+          setClientMapPoint(e.latlng.lat, e.latlng.lng, true);
+        });
+      }
+
+      setTimeout(() => {
+        if (deliveryMap) deliveryMap.invalidateSize();
+      }, 150);
+    }
+
+    function setClientMapPoint(lat, lon, shouldReverseGeocode = true) {
+      const latNum = parseFloat(lat);
+      const lonNum = parseFloat(lon);
+      if (!Number.isFinite(latNum) || !Number.isFinite(lonNum)) return;
+
+      initOrRefreshDeliveryMap();
+      if (deliveryMap) {
+        if (!clientMarker) {
+          clientMarker = L.marker([latNum, lonNum], { draggable: true }).addTo(deliveryMap);
+          clientMarker.on('dragend', function(ev) {
+            const pos = ev.target.getLatLng();
+            setClientMapPoint(pos.lat, pos.lng, true);
+          });
+        } else {
+          clientMarker.setLatLng([latNum, lonNum]);
+        }
+
+        if (routeLine) {
+          deliveryMap.removeLayer(routeLine);
+        }
+        routeLine = L.polyline([WAREHOUSE_COORDS, [latNum, lonNum]], {
+          color: '#2ea6ff',
+          weight: 3,
+          dashArray: '6, 8',
+          opacity: 0.8
+        }).addTo(deliveryMap);
+
+        try {
+          deliveryMap.fitBounds(L.latLngBounds([WAREHOUSE_COORDS, [latNum, lonNum]]), { padding: [32, 32], maxZoom: 14 });
+        } catch (e) {
+          deliveryMap.setView([latNum, lonNum], 12);
+        }
+      }
+
+      lastRequestedCoords = { lat: latNum, lon: lonNum };
+      calculateDeliveryByCoords(latNum, lonNum);
+      if (shouldReverseGeocode) {
+        reverseGeocodePoint(latNum, lonNum);
+      }
+    }
+
+    async function reverseGeocodePoint(lat, lon) {
+      try {
+        const res = await fetch('/api/geocode/reverse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lat, lon })
+        });
+        const data = await res.json();
+        if (res.ok && data.status === 'ok' && data.address) {
+          const inp = document.getElementById('deliveryAddress');
+          if (inp) inp.value = data.address;
+        }
+      } catch (e) {
+        console.log('reverse geocode error:', e);
+      }
+    }
+
+    async function calculateDeliveryByCoords(lat, lon) {
+      const card = document.getElementById('deliveryQuoteCard');
+      if (card) {
+        card.className = 'delivery-quote-card loading';
+        card.innerHTML = '⏳ Строим маршрут <b>по дорогам</b> от склада до выбранной точки…';
+      }
+      deliveryQuote = null;
+      refreshAllTotalsWithDelivery();
+
+      try {
+        const res = await fetch('/api/calculate_delivery', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ lat, lon })
+        });
+        const data = await res.json();
+        if (res.ok && data.status === 'ok') {
+          deliveryQuote = data;
+          renderDeliveryQuoteCard(data);
+          refreshAllTotalsWithDelivery();
+        } else {
+          renderDeliveryQuoteError(data.message || 'Не удалось построить маршрут по дорогам.');
+        }
+      } catch (e) {
+        renderDeliveryQuoteError('Ошибка сети при расчёте маршрута: ' + e.message);
+      }
+    }
+
+    async function calculateDeliveryByAddress(address) {
+      const card = document.getElementById('deliveryQuoteCard');
+      if (card) {
+        card.className = 'delivery-quote-card loading';
+        card.innerHTML = '⏳ Ищем адрес и строим маршрут <b>по дорогам</b>…';
+      }
+      try {
+        const res = await fetch('/api/calculate_delivery', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ address })
+        });
+        const data = await res.json();
+        if (res.ok && data.status === 'ok') {
+          deliveryQuote = data;
+          if (data.delivery_lat != null && data.delivery_lon != null) {
+            lastRequestedCoords = { lat: data.delivery_lat, lon: data.delivery_lon };
+            initOrRefreshDeliveryMap();
+            if (deliveryMap) {
+              if (!clientMarker) {
+                clientMarker = L.marker([data.delivery_lat, data.delivery_lon], { draggable: true }).addTo(deliveryMap);
+                clientMarker.on('dragend', function(ev) {
+                  const pos = ev.target.getLatLng();
+                  setClientMapPoint(pos.lat, pos.lng, true);
+                });
+              } else {
+                clientMarker.setLatLng([data.delivery_lat, data.delivery_lon]);
+              }
+              if (routeLine) deliveryMap.removeLayer(routeLine);
+              routeLine = L.polyline([WAREHOUSE_COORDS, [data.delivery_lat, data.delivery_lon]], {
+                color: '#2ea6ff', weight: 3, dashArray: '6, 8', opacity: 0.8
+              }).addTo(deliveryMap);
+              try {
+                deliveryMap.fitBounds(L.latLngBounds([WAREHOUSE_COORDS, [data.delivery_lat, data.delivery_lon]]), { padding: [32, 32], maxZoom: 14 });
+              } catch (e) {}
+            }
+          }
+          renderDeliveryQuoteCard(data);
+          refreshAllTotalsWithDelivery();
+          return true;
+        } else {
+          renderDeliveryQuoteError(data.message || 'Адрес не найден или маршрут по дорогам недоступен.');
+          return false;
+        }
+      } catch (e) {
+        renderDeliveryQuoteError('Ошибка сети: ' + e.message);
+        return false;
+      }
+    }
+
+    function renderDeliveryQuoteCard(q) {
+      const card = document.getElementById('deliveryQuoteCard');
+      if (!card) return;
+      const baseRub = parseInt(q.base_rub || 3000, 10);
+      const perKm = parseInt(q.per_km_rub || 55, 10);
+      const kmRaw = q.distance_km_raw != null ? q.distance_km_raw : q.distance_km_billed;
+      const kmBilled = parseInt(q.distance_km_billed || 0, 10);
+      const totalRub = parseInt(q.delivery_price || 0, 10);
+      const latTxt = Number(q.delivery_lat).toFixed(6);
+      const lonTxt = Number(q.delivery_lon).toFixed(6);
+      const navLink = q.yandex_navi_url
+        ? `<a href="${q.yandex_navi_url}" target="_blank" style="color:#71b1ff; text-decoration:underline; margin-left:8px;">Яндекс.Навигатор ↗</a>`
+        : '';
+
+      card.className = 'delivery-quote-card';
+      card.innerHTML = `
+        <div>🛣 <b>По дорогам от склада:</b> ${kmRaw} км (к расчёту: <b>${kmBilled} км</b>)</div>
+        <div>🧮 <b>Расчёт:</b> ${baseRub.toLocaleString('ru-RU')} ₽ (подача) + ${kmBilled} км × ${perKm} ₽</div>
+        <div class="delivery-quote-price">🚛 Доставка / выезд: ${totalRub.toLocaleString('ru-RU')} ₽</div>
+        <div style="font-size:0.73rem; color:#94a3b8; margin-top:4px;">
+          📌 Точка: <code>${latTxt}, ${lonTxt}</code> ${navLink}
+        </div>
+      `;
+    }
+
+    function renderDeliveryQuoteError(msg) {
+      const card = document.getElementById('deliveryQuoteCard');
+      if (!card) return;
+      deliveryQuote = null;
+      refreshAllTotalsWithDelivery();
+      const retryBtn = lastRequestedCoords
+        ? `<button type="button" onclick="calculateDeliveryByCoords(${lastRequestedCoords.lat}, ${lastRequestedCoords.lon})" style="margin-top:6px; background:#334155; color:#fff; border:1px solid #64748b; border-radius:7px; padding:5px 10px; font-size:0.78rem; cursor:pointer;">🔄 Пересчитать маршрут</button>`
+        : '';
+      card.className = 'delivery-quote-card error';
+      card.innerHTML = `⚠️ ${msg}<br><span style="font-size:0.74rem;">Попробуйте переставить точку ближе к дороге или уточнить адрес.</span><br>${retryBtn}`;
+    }
+
+    function onDeliveryAddressInput(val) {
+      const list = document.getElementById('addrSuggestList');
+      if (suggestTimer) clearTimeout(suggestTimer);
+      const q = (val || '').trim();
+      if (q.length < 3) {
+        if (list) list.style.display = 'none';
+        return;
+      }
+      suggestTimer = setTimeout(async () => {
+        try {
+          const res = await fetch('/api/geocode/suggest', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: q })
+          });
+          const data = await res.json();
+          const items = (data && data.suggestions) ? data.suggestions : [];
+          if (!list) return;
+          if (!items.length) {
+            list.style.display = 'none';
+            return;
+          }
+          list.innerHTML = items.map((s, i) =>
+            `<div class="addr-suggest-item" data-idx="${i}">${s.address}</div>`
+          ).join('');
+          list.style.display = 'block';
+          list.querySelectorAll('.addr-suggest-item').forEach(el => {
+            el.onclick = () => {
+              const chosen = items[parseInt(el.dataset.idx, 10)];
+              if (!chosen) return;
+              document.getElementById('deliveryAddress').value = chosen.address;
+              list.style.display = 'none';
+              setClientMapPoint(chosen.lat, chosen.lon, false);
+            };
+          });
+        } catch (e) {
+          if (list) list.style.display = 'none';
+        }
+      }, 400);
+    }
+
+    async function findAddressOnMap() {
+      const list = document.getElementById('addrSuggestList');
+      if (list) list.style.display = 'none';
+      const addr = (document.getElementById('deliveryAddress')?.value || '').trim();
+      if (!addr) {
+        alert('Введите адрес или координаты (например: 56.1234, 37.5678).');
+        return;
+      }
+      await calculateDeliveryByAddress(addr);
+    }
+
+    function locateUserOnMap() {
+      if (!navigator.geolocation) {
+        alert('Геолокация недоступна в этом браузере. Поставьте точку на карте вручную.');
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          setClientMapPoint(pos.coords.latitude, pos.coords.longitude, true);
+        },
+        () => {
+          alert('Не удалось определить ваше местоположение. Поставьте точку на карте вручную.');
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    }
+
+    document.addEventListener('click', function(ev) {
+      const wrap = document.querySelector('.addr-search-wrap');
+      const list = document.getElementById('addrSuggestList');
+      if (list && wrap && !wrap.contains(ev.target)) {
+        list.style.display = 'none';
+      }
+    });
 
     // === ЗАПУСК ПРИЛОЖЕНИЯ С УЧЕТОМ НАСТРОЕК ===
     applyServicesConfig();
