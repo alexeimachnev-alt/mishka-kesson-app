@@ -280,6 +280,8 @@ def api_admin_export_analytics():
     ok, _ = check_admin_access()
     if not ok:
         return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    from calc_module import refresh_active_orders_from_db
+    refresh_active_orders_from_db()
     xlsx_bytes = export_analytics_xlsx_bytes(ACTIVE_ORDERS)
     return send_file(
         _io.BytesIO(xlsx_bytes),
@@ -450,6 +452,8 @@ def api_admin_dispatch_board():
         return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
     date_from = request.args.get("date_from", "").strip()
     days = int(request.args.get("days", 7))
+    from calc_module import refresh_active_orders_from_db
+    refresh_active_orders_from_db()
     from dispatch_board import build_dispatch_board
     board = build_dispatch_board(ACTIVE_ORDERS, date_from=date_from, days=days)
     return jsonify({"status": "ok", **board}), 200

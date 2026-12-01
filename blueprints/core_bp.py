@@ -50,6 +50,20 @@ def health_check():
     except Exception:
         payload["apns_configured"] = False
         payload["fcm_configured"] = False
+    try:
+        from blueprints.shared import bot, TELEGRAM_ACTIVE, IOS_API_ONLY
+        payload["telegram_active"] = TELEGRAM_ACTIVE
+        payload["ios_api_only"] = IOS_API_ONLY
+        if TELEGRAM_ACTIVE:
+            wh = bot.get_webhook_info()
+            payload["telegram_webhook"] = {
+                "url_set": bool(getattr(wh, "url", "")),
+                "url_host": (getattr(wh, "url", "") or "").split("/webhook/")[0],
+                "pending_update_count": getattr(wh, "pending_update_count", 0),
+                "last_error_message": getattr(wh, "last_error_message", None),
+            }
+    except Exception as tg_diag_err:
+        payload["telegram_webhook_error"] = str(tg_diag_err)
     return jsonify(payload), 200
 
 

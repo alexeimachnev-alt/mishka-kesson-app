@@ -364,9 +364,8 @@ def api_ios_get_orders():
             phone = str(actor.get("phone") or phone).strip()
             user_id = str(actor.get("id") or user_id).strip()
 
-        if not ACTIVE_ORDERS:
-            from calc_module import load_persistent_active_orders
-            load_persistent_active_orders()
+        from calc_module import refresh_active_orders_from_db
+        refresh_active_orders_from_db()
         results = []
         for oid, order in ACTIVE_ORDERS.items():
             if can_manage_orders(role):
@@ -503,53 +502,58 @@ def api_ios_toggle_item():
         actor = _resolve_order_staff_actor(data)
         if not actor:
             return jsonify({"status": "error", "message": "Нет прав на изменение заказа"}), 403
-        order_id = str(data.get("order_id", "")).strip()
-        item_index = data.get("item_index")
-        item_key = str(data.get("item_key", "")).strip()
-        is_collected = bool(data.get("is_collected", True))
+
+        order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
+        item_index = data.get("item_index") if data.get("item_index") is not None else data.get("itemIndex")
+        item_key = str(data.get("item_key") or data.get("itemKey") or "").strip()
+        raw_col = data.get("is_collected") if "is_collected" in data else data.get("isCollected")
 
         order, order_id = get_active_order(order_id)
         if not order:
-            return jsonify({"status": "error", "message": "Заказ не найден"}), 404
+            return jsonify({"status": "error", "message": f"Заказ #{order_id} не найден"}), 404
 
-        collected = order.get("collected") or []
-        items = order.get("items") or []
-        if len(collected) < len(items):
-            collected = list(collected) + [False] * (len(items) - len(collected))
-            order["collected"] = collected
-
-        from warehouse_items import is_delivery_fee_item, sync_delivery_collected_flags
+        from warehouse_items import is_non_physical_service_item, sync_delivery_collected_flags
         sync_delivery_collected_flags(order)
+        items = order.get("items") or []
+        collected = order.get("collected") or []
 
-        if item_index is not None:
+        def _resolve_target_bool(cur_val: bool) -> bool:
+            if raw_col is None:
+                return not bool(cur_val)
+            if isinstance(raw_col, str):
+                return raw_col.strip().lower() in ("1", "true", "yes", "on")
+            return bool(raw_col)
+
+        if item_index is not None and str(item_index).strip() != "":
             idx = int(item_index)
-            if 0 <= idx < len(collected):
-                if idx < len(items) and is_delivery_fee_item(items[idx]):
-                    order["collected"][idx] = True
-                else:
-                    order["collected"][idx] = is_collected
+            if idx < 0 or idx >= len(items):
+                return jsonify({"status": "error", "message": "Позиция не найдена в заказе"}), 404
+            if is_non_physical_service_item(items[idx]):
+                order["collected"][idx] = True
+            else:
+                order["collected"][idx] = _resolve_target_bool(collected[idx])
         elif item_key:
             matched = False
             for idx, it in enumerate(items):
                 k = str(it.get("item_key") or it.get("code") or f"item_{idx}")
                 if k == item_key or str(it.get("name", "")) == item_key:
-                    if is_delivery_fee_item(it):
+                    if is_non_physical_service_item(it):
                         order["collected"][idx] = True
                     else:
-                        order["collected"][idx] = is_collected
+                        order["collected"][idx] = _resolve_target_bool(collected[idx])
                     matched = True
                     break
             if not matched:
                 return jsonify({"status": "error", "message": "Позиция не найдена в заказе"}), 404
+        else:
+            return jsonify({"status": "error", "message": "Укажите item_index или item_key"}), 400
 
-        persist_active_orders()
-        _notify_client_telegram_status(
-            order_id,
-            order,
-            new_status,
-            payment_type=payment_type or payment_type_ios,
-            cancel_reason=cancel_reason,
-        )
+        persist_active_orders(order_id)
+        try:
+            from bot_handlers import sync_order_telegram_keyboards
+            sync_order_telegram_keyboards(order_id)
+        except Exception:
+            pass
         return jsonify({"status": "ok", "data": _serialize_order_for_ios(order_id, order)}), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -560,14 +564,12 @@ def api_ios_remove_item():
     try:
         from warehouse_items import is_delivery_fee_item
 
-        load_ios_users()
-        actor = user_from_bearer(request, IOS_USERS_DB, builtin_staff_accounts_live())
-        if not actor or not can_modify_orders(actor.get("role")):
-            return jsonify({"status": "error", "message": "Нет прав на изменение заказа"}), 403
-
         data = request.json or {}
-        order_id = str(data.get("order_id", "")).strip()
-        item_index = data.get("item_index")
+        actor = _resolve_order_staff_actor(data)
+        if not actor:
+            return jsonify({"status": "error", "message": "Нет прав на изменение заказа"}), 403
+        order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
+        item_index = data.get("item_index") if data.get("item_index") is not None else data.get("itemIndex")
         if item_index is None:
             return jsonify({"status": "error", "message": "item_index обязателен"}), 400
         idx = int(item_index)
@@ -609,7 +611,7 @@ def api_ios_remove_item():
             sum(x["qty"] * x["price"] for x in items if x.get("is_work")), 2
         )
         order["total_sum"] = round(sum(x["qty"] * x["price"] for x in items), 2)
-        persist_active_orders()
+        persist_active_orders(order_id)
         sync_stock_on_order_items_changed(order_id, items)
         return jsonify({"status": "ok", "data": _serialize_order_for_ios(order_id, order)}), 200
     except Exception as e:
@@ -624,12 +626,12 @@ def api_ios_update_order():
         if not actor:
             return jsonify({"status": "error", "message": "Нет прав на изменение заказа"}), 403
 
-        order_id = str(data.get("order_id", "")).strip()
+        order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
         new_status = str(data.get("status", "completed")).strip()
-        payment_type = str(data.get("payment_type") or data.get("payment_method") or "").strip()
+        payment_type = str(data.get("payment_type") or data.get("paymentType") or data.get("payment_method") or data.get("paymentMethod") or "").strip()
         payment_type_ios = map_payment_type_ios(payment_type) or payment_type
-        cancel_reason = str(data.get("cancel_reason", "")).strip()
-        manager_name = str(data.get("manager_name") or actor.get("name") or "Склад МИШКА").strip()
+        cancel_reason = str(data.get("cancel_reason") or data.get("cancelReason") or "").strip()
+        manager_name = str(data.get("manager_name") or data.get("managerName") or actor.get("name") or "Склад МИШКА").strip()
 
         order, order_id = get_active_order(order_id)
         if not order:
@@ -641,12 +643,6 @@ def api_ios_update_order():
                 "message": "Укажите причину отмены (обязательно)",
             }), 400
 
-        order["status"] = new_status
-        if payment_type_ios:
-            order["payment_method"] = payment_type_ios
-        if cancel_reason:
-            order["cancel_reason"] = cancel_reason
-
         if new_status == "completed":
             from warehouse_items import goods_collection_complete, sync_delivery_collected_flags
             sync_delivery_collected_flags(order)
@@ -655,6 +651,14 @@ def api_ios_update_order():
                     "status": "error",
                     "message": "Сначала отметьте все позиции оборудования на складе (доставка не требует галочки)",
                 }), 400
+
+        order["status"] = new_status
+        if payment_type_ios:
+            order["payment_method"] = payment_type_ios
+        if cancel_reason:
+            order["cancel_reason"] = cancel_reason
+
+        if new_status == "completed":
             update_sheet_status(order_id, "Собран на складе", assembler=manager_name, manager=manager_name)
         elif new_status == "paid":
             commit_stock_on_paid(order_id)
@@ -670,7 +674,7 @@ def api_ios_update_order():
             release_stock_on_cancel(order_id)
             update_sheet_status(order_id, "Отменён", cancel_reason=cancel_reason, comment=cancel_reason, manager=manager_name)
 
-        persist_active_orders()
+        persist_active_orders(order_id)
 
         client_email = str(order.get("raw_data", {}).get("email", "")).strip().lower()
         if client_email:
@@ -686,6 +690,18 @@ def api_ios_update_order():
                     body += f": {reason}"
                 send_push_to_email(client_email, "Заказ отменён", body)
 
+        try:
+            from bot_handlers import sync_order_telegram_keyboards
+            sync_order_telegram_keyboards(order_id)
+        except Exception:
+            pass
+        _notify_client_telegram_status(
+            order_id,
+            order,
+            new_status,
+            payment_type=payment_type or payment_type_ios,
+            cancel_reason=cancel_reason,
+        )
         return jsonify({"status": "ok", "data": _serialize_order_for_ios(order_id, order)}), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -712,6 +728,9 @@ def get_user_orders():
 
         if not any([user_id, phone, email]):
             return jsonify({"status": "ok", "orders": [], "resolved_user_id": ""}), 200
+
+        from calc_module import refresh_active_orders_from_db
+        refresh_active_orders_from_db()
 
         results = []
         for oid, order in ACTIVE_ORDERS.items():
@@ -829,11 +848,17 @@ def handle_miniapp_order():
         persist_active_orders()
         kb_admin = make_warehouse_keyboard(order_id)
 
+        sent_admin_msgs = []
         for a_id in ADMIN_CHAT_IDS:
             try:
-                bot.send_message(a_id, admin_text, parse_mode="HTML", reply_markup=kb_admin)
+                sent_msg = bot.send_message(a_id, admin_text, parse_mode="HTML", reply_markup=kb_admin)
+                if sent_msg and getattr(sent_msg, "message_id", None):
+                    sent_admin_msgs.append({"chat_id": a_id, "message_id": sent_msg.message_id})
             except Exception as e:
                 print(f"[ERR ADMIN SEND] {a_id}: {e}")
+        if sent_admin_msgs and order_id in ACTIVE_ORDERS:
+            ACTIVE_ORDERS[order_id]["admin_messages"] = sent_admin_msgs
+            persist_active_orders(order_id)
 
         if user_id:
             try:
@@ -1004,7 +1029,12 @@ def api_order_pickup_collect_all(order_id):
 
     items = order.get("items") or []
     order["collected"] = [True] * len(items)
-    persist_active_orders()
+    persist_active_orders(oid)
+    try:
+        from bot_handlers import sync_order_telegram_keyboards
+        sync_order_telegram_keyboards(oid)
+    except Exception:
+        pass
     return jsonify(_build_pickup_card_payload(oid, order, staff_actor=staff_actor)), 200
 
 
