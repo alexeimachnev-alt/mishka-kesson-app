@@ -15,6 +15,7 @@ from calc_module import (
     recompute_order_composition_flags,
     tag_item_category,
     ACTIVE_ORDERS,
+    get_active_order,
     persist_active_orders,
     ADMIN_CHAT_IDS,
     MESSAGES,
@@ -149,17 +150,26 @@ def handle_callbacks(call):
         return
 
     if data.startswith("chk_"):
-        parts = data.split("_")
-        order_id = parts[1]
-        item_idx = int(parts[2])
+        try:
+            rest = data[4:]
+            raw_oid, idx_str = rest.rsplit("_", 1)
+            item_idx = int(idx_str)
+        except Exception:
+            bot.answer_callback_query(call.id, "Некорректный формат кнопки")
+            return
 
-        order = ACTIVE_ORDERS.get(order_id)
+        order, order_id = get_active_order(raw_oid)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
 
+        items = order.get("items") or []
+        if item_idx < 0 or item_idx >= len(items):
+            bot.answer_callback_query(call.id, "Позиция не найдена в заказе")
+            return
+
         order["collected"][item_idx] = not order["collected"][item_idx]
-        persist_active_orders()
+        persist_active_orders(order_id)
         new_kb = make_warehouse_keyboard(order_id)
         try:
             bot.edit_message_reply_markup(chat_id=call.message.chat.id, message_id=call.message.message_id, reply_markup=new_kb)
@@ -170,8 +180,8 @@ def handle_callbacks(call):
         bot.answer_callback_query(call.id, f"{order['items'][item_idx]['name']}: {st}")
 
     elif data.startswith("agree_"):
-        order_id = data.split("_")[1]
-        order = ACTIVE_ORDERS.get(order_id)
+        order_id = data.split("_", 1)[1]
+        order, order_id = get_active_order(order_id)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -210,8 +220,8 @@ def handle_callbacks(call):
                 print(f"[ERR NOTIFY CLIENT AGREE] {client_id}: {e}")
 
     elif data.startswith("fin_"):
-        order_id = data.split("_")[1]
-        order = ACTIVE_ORDERS.get(order_id)
+        order_id = data.split("_", 1)[1]
+        order, order_id = get_active_order(order_id)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -264,8 +274,8 @@ def handle_callbacks(call):
                 print(f"[ERR NOTIFY CLIENT] {client_id}: {e}")
 
     elif data.startswith("paymenu_"):
-        order_id = data.split("_")[1]
-        order = ACTIVE_ORDERS.get(order_id)
+        order_id = data.split("_", 1)[1]
+        order, order_id = get_active_order(order_id)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -286,11 +296,10 @@ def handle_callbacks(call):
         )
 
     elif data.startswith("setpay_"):
-        parts = data.split("_")
-        order_id = parts[1]
-        pay_type = parts[2]
+        rest_pay = data[len("setpay_"):]
+        order_id, pay_type = rest_pay.rsplit("_", 1)
 
-        order = ACTIVE_ORDERS.get(order_id)
+        order, order_id = get_active_order(order_id)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -304,6 +313,11 @@ def handle_callbacks(call):
 
         commit_stock_on_paid(order_id)
         schedule_maintenance_reminder(order_id, order)
+        try:
+            from referral_wallet import credit_cashback_on_order_paid
+            credit_cashback_on_order_paid(order_id, order)
+        except Exception:
+            pass
         persist_active_orders()
 
         new_kb = make_warehouse_keyboard(order_id)
@@ -340,8 +354,8 @@ def handle_callbacks(call):
                 print(f"[ERR CLIENT PAID NOTIFY] {e}")
 
     elif data.startswith("cancel_"):
-        order_id = data.split("_")[1]
-        order = ACTIVE_ORDERS.get(order_id)
+        order_id = data.split("_", 1)[1]
+        order, order_id = get_active_order(order_id)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -356,8 +370,8 @@ def handle_callbacks(call):
         bot.register_next_step_handler(msg, process_cancel_reason, order_id, call.message.message_id)
 
     elif data.startswith("editmenu_"):
-        order_id = data.split("_")[1]
-        order = ACTIVE_ORDERS.get(order_id)
+        order_id = data.split("_", 1)[1]
+        order, order_id = get_active_order(order_id)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -378,8 +392,8 @@ def handle_callbacks(call):
         )
 
     elif data.startswith("addmenu_"):
-        order_id = data.split("_")[1]
-        order = ACTIVE_ORDERS.get(order_id)
+        order_id = data.split("_", 1)[1]
+        order, order_id = get_active_order(order_id)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -393,11 +407,11 @@ def handle_callbacks(call):
         bot.send_message(call.message.chat.id, "📦 <b>Выберите позицию для добавления в заказ:</b>", parse_mode="HTML", reply_markup=kb_add)
 
     elif data.startswith("pickitem_"):
-        parts = data.split("_")
-        order_id = parts[1]
-        item_idx = int(parts[2])
+        rest_pi = data[len("pickitem_"):]
+        order_id, idx_s = rest_pi.rsplit("_", 1)
+        item_idx = int(idx_s)
 
-        order = ACTIVE_ORDERS.get(order_id)
+        order, order_id = get_active_order(order_id)
         if not order or item_idx >= len(ALL_CATALOG_ITEMS):
             bot.answer_callback_query(call.id, "Товар не найден")
             return
@@ -412,8 +426,8 @@ def handle_callbacks(call):
         bot.register_next_step_handler(msg, process_add_item_qty, order_id, item_idx)
 
     elif data.startswith("delmenu_"):
-        order_id = data.split("_")[1]
-        order = ACTIVE_ORDERS.get(order_id)
+        order_id = data.split("_", 1)[1]
+        order, order_id = get_active_order(order_id)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -426,11 +440,11 @@ def handle_callbacks(call):
         bot.send_message(call.message.chat.id, f"❌ <b>Выберите позицию для удаления из #{order_id}:</b>", parse_mode="HTML", reply_markup=kb_del)
 
     elif data.startswith("delitem_"):
-        parts = data.split("_")
-        order_id = parts[1]
-        idx = int(parts[2])
+        rest_di = data[len("delitem_"):]
+        order_id, idx_s = rest_di.rsplit("_", 1)
+        idx = int(idx_s)
 
-        order = ACTIVE_ORDERS.get(order_id)
+        order, order_id = get_active_order(order_id)
         if not order or idx >= len(order["items"]):
             bot.answer_callback_query(call.id, "Позиция не найдена")
             return
@@ -463,8 +477,8 @@ def handle_callbacks(call):
                 pass
 
     elif data.startswith("backorder_"):
-        order_id = data.split("_")[1]
-        order = ACTIVE_ORDERS.get(order_id)
+        order_id = data.split("_", 1)[1]
+        order, order_id = get_active_order(order_id)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -473,8 +487,8 @@ def handle_callbacks(call):
         bot.send_message(call.message.chat.id, admin_text, parse_mode="HTML", reply_markup=kb)
 
     elif data.startswith("repeat_"):
-        old_order_id = data.split("_")[1]
-        old_order = ACTIVE_ORDERS.get(old_order_id)
+        old_order_id = data.split("_", 1)[1]
+        old_order, old_order_id = get_active_order(old_order_id)
         if not old_order:
             bot.answer_callback_query(call.id, "Предыдущий заказ не найден в текущей сессии")
             return
@@ -504,7 +518,7 @@ def process_add_item_qty(message, order_id, catalog_idx):
         bot.reply_to(message, "⚠️ Введите корректное положительное число.")
         return
 
-    order = ACTIVE_ORDERS.get(order_id)
+    order, order_id = get_active_order(order_id)
     if not order or catalog_idx >= len(ALL_CATALOG_ITEMS):
         bot.reply_to(message, "Заказ не найден.")
         return
@@ -551,7 +565,7 @@ def process_add_item_qty(message, order_id, catalog_idx):
 
 def process_cancel_reason(message, order_id, original_msg_id):
     reason = message.text.strip()
-    order = ACTIVE_ORDERS.get(order_id)
+    order, order_id = get_active_order(order_id)
     if not order:
         bot.reply_to(message, "Заказ не найден.")
         return
@@ -695,7 +709,12 @@ def handle_start(message):
             )
 
     render_url = os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
-    web_app_url = f"{render_url}/app"
+    ref_param = ""
+    if len(text_parts) > 1 and text_parts[1].lower().startswith("ref_"):
+        raw_ref = text_parts[1].strip()[4:].upper()
+        if raw_ref:
+            ref_param = f"?ref={raw_ref}"
+    web_app_url = f"{render_url}/app{ref_param}"
 
     inline_kb = tele_types.InlineKeyboardMarkup(row_width=1)
     inline_kb.add(

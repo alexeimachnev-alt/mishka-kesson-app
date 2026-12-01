@@ -22,7 +22,7 @@ ACTIVE_ORDERS = {}
 REGISTERED_SHEET_ORDERS = set()
 
 from storage_utils import resolve_data_file, read_json_safe, atomic_write_json
-from db_layer import db_load_all_orders, db_save_all_orders
+from db_layer import db_load_all_orders, db_save_all_orders, db_load_single_order, db_save_single_order
 
 ACTIVE_ORDERS_PATH = os.getenv(
     "ACTIVE_ORDERS_PATH",
@@ -30,9 +30,29 @@ ACTIVE_ORDERS_PATH = os.getenv(
 )
 
 
-def persist_active_orders():
+def _normalize_order_collection_state(order: dict) -> dict:
+    """Гарантирует, что у заказа есть валидный массив collected той же длины, что и items."""
+    if not isinstance(order, dict):
+        return order
+    items = order.get("items") or []
+    collected = order.get("collected")
+    if not isinstance(collected, list):
+        collected = initial_collected_flags_for_items(items)
+    elif len(collected) < len(items):
+        defaults = initial_collected_flags_for_items(items)
+        collected = list(collected) + defaults[len(collected):]
+    elif len(collected) > len(items):
+        collected = list(collected[:len(items)])
+    order["collected"] = [bool(x) for x in collected]
+    return order
+
+
+def persist_active_orders(order_id: str = None):
     try:
-        db_save_all_orders(ACTIVE_ORDERS)
+        if order_id and str(order_id) in ACTIVE_ORDERS:
+            db_save_single_order(str(order_id), ACTIVE_ORDERS[str(order_id)])
+        else:
+            db_save_all_orders(ACTIVE_ORDERS)
     except Exception as e:
         print(f"[DB ORDERS SAVE ERR] {e}")
     atomic_write_json(ACTIVE_ORDERS_PATH, ACTIVE_ORDERS)
@@ -43,22 +63,61 @@ def load_persistent_active_orders():
     try:
         db_orders = db_load_all_orders()
         if isinstance(db_orders, dict) and db_orders:
-            ACTIVE_ORDERS.update(db_orders)
+            for k, v in db_orders.items():
+                ACTIVE_ORDERS[str(k)] = _normalize_order_collection_state(v)
             print(f"[ACTIVE_ORDERS] loaded {len(db_orders)} orders from SQLite")
             return
     except Exception as e:
         print(f"[DB ORDERS LOAD ERR] {e}")
     data = read_json_safe(ACTIVE_ORDERS_PATH, None)
     if isinstance(data, dict):
-        ACTIVE_ORDERS.update(data)
+        for k, v in data.items():
+            ACTIVE_ORDERS[str(k)] = _normalize_order_collection_state(v)
         print(f"[ACTIVE_ORDERS] loaded {len(data)} orders from disk")
 
 
 def get_active_order(order_id: str):
-    oid = str(order_id or "").strip()
+    """
+    Находит заказ в памяти, а при промахе (редеплой, другой воркер, старый чат)
+    подгружает его из SQLite или active_orders.json.
+    """
+    oid = str(order_id or "").strip().lstrip("#").strip()
     if not oid:
         return None, oid
-    return ACTIVE_ORDERS.get(oid), oid
+
+    # 1. Точный или регистронезависимый поиск в RAM
+    if oid in ACTIVE_ORDERS:
+        return _normalize_order_collection_state(ACTIVE_ORDERS[oid]), oid
+    oid_low = oid.lower()
+    for k, v in ACTIVE_ORDERS.items():
+        if str(k).lower() == oid_low:
+            return _normalize_order_collection_state(v), str(k)
+
+    # 2. Поиск в SQLite (mishka.db)
+    try:
+        db_ord, real_oid = db_load_single_order(oid)
+        if isinstance(db_ord, dict):
+            ACTIVE_ORDERS[real_oid] = _normalize_order_collection_state(db_ord)
+            return ACTIVE_ORDERS[real_oid], real_oid
+    except Exception as e:
+        print(f"[GET_ACTIVE_ORDER SQLITE ERR] {e}")
+
+    # 3. Резервный поиск в локальном JSON-файле
+    try:
+        disk_data = read_json_safe(ACTIVE_ORDERS_PATH, None)
+        if isinstance(disk_data, dict):
+            for k, v in disk_data.items():
+                if str(k).lower() == oid_low and isinstance(v, dict):
+                    ACTIVE_ORDERS[str(k)] = _normalize_order_collection_state(v)
+                    try:
+                        db_save_single_order(str(k), ACTIVE_ORDERS[str(k)])
+                    except Exception:
+                        pass
+                    return ACTIVE_ORDERS[str(k)], str(k)
+    except Exception as e:
+        print(f"[GET_ACTIVE_ORDER JSON ERR] {e}")
+
+    return None, oid
 
 
 load_persistent_active_orders()
@@ -788,7 +847,7 @@ def build_order_payload(data: dict):
     return order_id, admin_header, client_header, total_sum
 
 def make_warehouse_keyboard(order_id: str):
-    order = ACTIVE_ORDERS.get(order_id)
+    order, order_id = get_active_order(order_id)
     if not order:
         return None
 

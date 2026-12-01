@@ -18,7 +18,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app.py bot_handlers.py brevo_mail.py calc_module.py calc_well.py calc_extras.py delivery_module.py \
     warehouse_items.py ios_push.py admin_config.py ios_auth_helpers.py repo_constants.py constants.py \
     storage_utils.py audit_store.py excel_catalog.py kp_pdf.py \
-    db_layer.py db_backup.py qr_utils.py stock_service.py account_linking.py retention_worker.py ./
+    db_layer.py db_backup.py qr_utils.py stock_service.py account_linking.py retention_worker.py \
+    referral_wallet.py dispatch_board.py margin_guard.py ./
 COPY blueprints/ ./blueprints/
 COPY templates/ ./templates/
 COPY static/ ./static/

@@ -173,6 +173,51 @@ def init_db_and_migrate():
                     due_ts REAL DEFAULT 0,
                     notified_ts REAL DEFAULT 0
                 );
+
+                CREATE TABLE IF NOT EXISTS referral_partners (
+                    partner_id TEXT PRIMARY KEY,
+                    promo_code TEXT UNIQUE NOT NULL,
+                    partner_name TEXT,
+                    partner_phone TEXT,
+                    partner_email TEXT,
+                    client_discount_pct REAL DEFAULT 3.0,
+                    cashback_pct REAL DEFAULT 5.0,
+                    balance_rub REAL DEFAULT 0,
+                    total_earned_rub REAL DEFAULT 0,
+                    total_spent_rub REAL DEFAULT 0,
+                    is_active INTEGER DEFAULT 1,
+                    created_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_ref_promo ON referral_partners(promo_code);
+
+                CREATE TABLE IF NOT EXISTS referral_transactions (
+                    tx_id TEXT PRIMARY KEY,
+                    partner_id TEXT NOT NULL,
+                    order_id TEXT,
+                    tx_type TEXT NOT NULL,
+                    amount_rub REAL NOT NULL,
+                    note TEXT,
+                    created_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_reftx_partner ON referral_transactions(partner_id);
+
+                CREATE TABLE IF NOT EXISTS dispatch_slots (
+                    order_id TEXT PRIMARY KEY,
+                    scheduled_date TEXT NOT NULL,
+                    time_slot TEXT DEFAULT '09:00-13:00',
+                    highway_zone TEXT,
+                    vehicle_or_crew TEXT,
+                    trip_group TEXT,
+                    dispatch_note TEXT,
+                    updated_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_dispatch_date ON dispatch_slots(scheduled_date);
+
+                CREATE TABLE IF NOT EXISTS cost_prices (
+                    sku TEXT PRIMARY KEY,
+                    cost_price REAL DEFAULT 0,
+                    updated_at TEXT
+                );
                 """
             )
             _migrate_legacy_json_if_needed(conn)
@@ -313,14 +358,56 @@ def db_load_all_orders() -> dict:
     return out
 
 
+def db_load_single_order(order_id: str) -> tuple[dict | None, str]:
+    init_db_and_migrate()
+    oid = str(order_id or "").strip().lstrip("#").strip()
+    if not oid:
+        return None, oid
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT order_id, payload_json FROM orders WHERE LOWER(order_id) = LOWER(?)",
+            (oid,),
+        ).fetchone()
+        if row:
+            try:
+                return json.loads(row["payload_json"]), str(row["order_id"])
+            except Exception:
+                pass
+    return None, oid
+
+
+def db_save_single_order(order_id: str, order: dict):
+    if not isinstance(order, dict):
+        return
+    init_db_and_migrate()
+    oid = str(order_id or "").strip().lstrip("#").strip()
+    if not oid:
+        return
+    now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    raw = order.get("raw_data") or {}
+    with db_session() as conn:
+        conn.execute(
+            """INSERT OR REPLACE INTO orders
+               (order_id, client_id, client_email, phone, status, total_sum, created_at, updated_at, payload_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                oid,
+                str(order.get("client_id", "")),
+                str(order.get("client_email") or raw.get("email") or "").strip().lower(),
+                str(order.get("phone", "")),
+                str(order.get("status", "active")),
+                float(order.get("total_sum", 0) or 0),
+                str(order.get("created_at", now_str)),
+                now_str,
+                json.dumps(order, ensure_ascii=False),
+            ),
+        )
+
+
 def db_save_all_orders(orders_map: dict):
     init_db_and_migrate()
     now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with db_session() as conn:
-        existing_ids = {r[0] for r in conn.execute("SELECT order_id FROM orders")}
-        current_ids = set(str(k) for k in orders_map.keys())
-        for stale_id in existing_ids - current_ids:
-            conn.execute("DELETE FROM orders WHERE order_id = ?", (stale_id,))
         for oid, order in orders_map.items():
             if not isinstance(order, dict):
                 continue
