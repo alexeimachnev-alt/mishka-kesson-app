@@ -70,9 +70,19 @@ def api_admin_user_discount():
 
         saved_cfg = save_config_locally()
         sync_config_to_cloud(saved_cfg)
+        margin_warnings = []
+        try:
+            from admin_config import get_full_config
+            from margin_guard import evaluate_catalog_margins
+            mg = evaluate_catalog_margins(get_full_config(include_all_discounts=False), users_discounts=USERS_DISCOUNTS)
+            margin_warnings = [w for w in mg.get("warnings", []) if target_tg_id in w]
+        except Exception:
+            pass
+
         return jsonify({
             "status": "ok",
             "users_discounts": USERS_DISCOUNTS,
+            "margin_warnings": margin_warnings,
         }), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -397,3 +407,94 @@ def api_admin_run_db_backup():
     log_audit_event(actor_id, "db_hot_backup", res["filename"], f"Создан горячий бэкап БД: {res['filename']} ({res['size_kb']} КБ)")
     public_res = {k: v for k, v in res.items() if k != "path"}
     return jsonify({"status": "ok", "backup": public_res}), 200
+
+
+# ==============================================================================
+# УПРАВЛЕНИЕ РЕФЕРАЛЬНЫМИ ПАРТНЁРАМИ, ШАХМАТКОЙ РЕЙСОВ И КОНТРОЛЕМ МАРЖИ
+# ==============================================================================
+@admin_bp.route("/api/admin/referrals", methods=["GET"])
+def api_admin_list_referrals():
+    ok, _ = check_admin_access()
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    from referral_wallet import admin_list_partners
+    return jsonify({"status": "ok", "partners": admin_list_partners()}), 200
+
+
+@admin_bp.route("/api/admin/referrals/save", methods=["POST"])
+def api_admin_save_referral():
+    data = request.json or {}
+    ok, actor_id = check_admin_access(data)
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    try:
+        from referral_wallet import admin_upsert_partner, admin_list_partners
+        partner = admin_upsert_partner(data)
+        log_audit_event(
+            actor_id,
+            "referral_partner_save",
+            partner["partner_id"],
+            f"Партнёр {partner['partner_name']} ({partner['promo_code']}): кэшбэк {partner['cashback_pct']}%, баланс {partner['balance_rub']} ₽",
+        )
+        return jsonify({"status": "ok", "partner": partner, "partners": admin_list_partners()}), 200
+    except ValueError as ve:
+        return jsonify({"status": "error", "message": str(ve)}), 400
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@admin_bp.route("/api/admin/dispatch/board", methods=["GET"])
+def api_admin_dispatch_board():
+    ok, _ = check_admin_access()
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    date_from = request.args.get("date_from", "").strip()
+    days = int(request.args.get("days", 7))
+    from dispatch_board import build_dispatch_board
+    board = build_dispatch_board(ACTIVE_ORDERS, date_from=date_from, days=days)
+    return jsonify({"status": "ok", **board}), 200
+
+
+@admin_bp.route("/api/admin/dispatch/assign", methods=["POST"])
+def api_admin_dispatch_assign():
+    data = request.json or {}
+    ok, actor_id = check_admin_access(data)
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    try:
+        from dispatch_board import assign_dispatch_slot, build_dispatch_board
+        oid = str(data.get("order_id") or "").strip()
+        order_obj = ACTIVE_ORDERS.get(oid)
+        slot = assign_dispatch_slot(
+            oid,
+            scheduled_date=str(data.get("scheduled_date") or ""),
+            time_slot=str(data.get("time_slot") or "09:00-13:00"),
+            highway_zone=str(data.get("highway_zone") or ""),
+            vehicle_or_crew=str(data.get("vehicle_or_crew") or ""),
+            trip_group=str(data.get("trip_group") or ""),
+            dispatch_note=str(data.get("dispatch_note") or ""),
+            order_obj=order_obj,
+        )
+        log_audit_event(
+            actor_id,
+            "dispatch_assign",
+            oid,
+            f"Рейс #{oid}: {slot['scheduled_date']} ({slot['time_slot']}) • {slot['highway_zone']} • {slot['vehicle_or_crew']}",
+        )
+        board = build_dispatch_board(ACTIVE_ORDERS, date_from=str(data.get("date_from") or ""), days=7)
+        return jsonify({"status": "ok", "slot": slot, **board}), 200
+    except ValueError as ve:
+        return jsonify({"status": "error", "message": str(ve)}), 400
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@admin_bp.route("/api/admin/margins", methods=["GET"])
+def api_admin_margins():
+    ok, _ = check_admin_access()
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    from admin_config import get_full_config
+    from margin_guard import evaluate_catalog_margins
+    report = evaluate_catalog_margins(get_full_config(include_all_discounts=False), users_discounts=USERS_DISCOUNTS)
+    return jsonify({"status": "ok", **report}), 200

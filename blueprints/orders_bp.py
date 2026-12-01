@@ -64,6 +64,19 @@ def api_calculate():
     disc_entry = get_user_discount_entry(uid, email=email, phone=phone)
     mod_pct = float(disc_entry.get("percent", 0.0)) if disc_entry else 0.0
     cat_mods = (disc_entry.get("cat_modifiers") or {}) if disc_entry else {}
+
+    promo_info = None
+    promo_code = str(data.get("promo_code") or "").strip()
+    if promo_code and mod_pct == 0.0:
+        try:
+            from referral_wallet import validate_promo_code
+            v_res = validate_promo_code(promo_code, buyer_user_id=str(uid), buyer_email=email, buyer_phone=phone)
+            if v_res.get("valid"):
+                mod_pct = -abs(float(v_res.get("client_discount_pct", 0.0)))
+                promo_info = v_res
+        except Exception:
+            pass
+
     items = apply_personal_modifier_to_items(raw_items, mod_pct, cat_modifiers=cat_mods)
     total = sum(x["price"] * x["qty"] for x in items)
     try:
@@ -87,7 +100,7 @@ def api_calculate():
         except Exception:
             pass
 
-    return jsonify({"items": items, "total": round(total, 2), "personal_modifier": mod_pct, "status": "success"})
+    return jsonify({"items": items, "total": round(total, 2), "personal_modifier": mod_pct, "promo_applied": promo_info, "status": "success"})
 
 
 @orders_bp.route("/api/calculate_delivery", methods=["POST"])
@@ -351,6 +364,9 @@ def api_ios_get_orders():
             phone = str(actor.get("phone") or phone).strip()
             user_id = str(actor.get("id") or user_id).strip()
 
+        if not ACTIVE_ORDERS:
+            from calc_module import load_persistent_active_orders
+            load_persistent_active_orders()
         results = []
         for oid, order in ACTIVE_ORDERS.items():
             if can_manage_orders(role):
@@ -432,7 +448,7 @@ def _resolve_order_staff_actor(req_data: dict = None) -> dict | None:
             return {
                 "id": raw_uid,
                 "name": get_admin_name(uid_int),
-                "role": "warehouse" if uid_int == 840231919 else "manager",
+                "role": "warehouse" if uid_int in (840231919, 840231920) else "manager",
             }
     except ValueError:
         pass
@@ -643,6 +659,11 @@ def api_ios_update_order():
         elif new_status == "paid":
             commit_stock_on_paid(order_id)
             schedule_maintenance_reminder(order_id, order)
+            try:
+                from referral_wallet import credit_cashback_on_order_paid
+                credit_cashback_on_order_paid(order_id, order)
+            except Exception as cb_err:
+                print(f"[REFERRAL CASHBACK WARN] {cb_err}")
             pay_display = payment_type or payment_type_ios or "Оплачено"
             update_sheet_status(order_id, "Оплачен и выдан", payment_type=pay_display, payment_method=pay_display, manager=manager_name)
         elif new_status == "cancelled":
@@ -737,7 +758,75 @@ def handle_miniapp_order():
                 data["user_id"] = int(extracted_uid) if extracted_uid.isdigit() else extracted_uid
         user_id = data.get("user_id") or data.get("chat_id") or 0
 
+        # Проверяем реферальный промокод монтажника (если передан и у покупателя нет своей дилерской скидки)
+        promo_code = str(data.get("promo_code") or "").strip()
+        promo_meta = None
+        if promo_code:
+            try:
+                from referral_wallet import validate_promo_code
+                v_res = validate_promo_code(
+                    promo_code,
+                    buyer_user_id=str(user_id or ""),
+                    buyer_email=str(data.get("email") or ""),
+                    buyer_phone=str(data.get("phone") or ""),
+                )
+                if v_res.get("valid"):
+                    promo_meta = v_res
+                    data["referral_partner_id"] = v_res["partner_id"]
+                    data["referral_promo_code"] = v_res["promo_code"]
+                    data["referral_cashback_pct"] = v_res["cashback_pct"]
+                    # Применяем скидку клиента по промокоду, если у него нет более выгодной персональной скидки
+                    existing_disc = get_user_discount_entry(user_id, email=str(data.get("email") or ""), phone=str(data.get("phone") or ""))
+                    if not existing_disc or float(existing_disc.get("percent", 0.0)) >= 0.0:
+                        promo_factor = max(0.0, 1.0 - abs(float(v_res.get("client_discount_pct", 0.0))) / 100.0)
+                        if isinstance(data.get("items"), list):
+                            for it in data["items"]:
+                                if not it.get("is_work") and str(it.get("item_key") or "") != "delivery_truck_fee":
+                                    it["price"] = round(float(it.get("price", 0)) * promo_factor, 2)
+            except Exception as pr_err:
+                print(f"[PROMO APPLY WARN] {pr_err}")
+
         order_id, admin_text, client_text, total_sum = build_order_payload(data)
+
+        if promo_meta and order_id in ACTIVE_ORDERS:
+            ACTIVE_ORDERS[order_id]["referral_partner_id"] = promo_meta["partner_id"]
+            ACTIVE_ORDERS[order_id]["referral_promo_code"] = promo_meta["promo_code"]
+            ACTIVE_ORDERS[order_id]["referral_cashback_pct"] = promo_meta["cashback_pct"]
+            admin_text += f"\n🎟 <b>Промокод монтажника:</b> <code>{promo_meta['promo_code']}</code> ({promo_meta['partner_name']}, кэшбэк {promo_meta['cashback_pct']:g}%)"
+
+        # Списание накопленных бонусов из кэшбэк-кошелька монтажника
+        req_wallet_rub = float(data.get("use_wallet_rub") or 0.0)
+        if req_wallet_rub > 0 and order_id in ACTIVE_ORDERS:
+            try:
+                from referral_wallet import spend_wallet_bonus_for_order
+                spent_rub = spend_wallet_bonus_for_order(
+                    order_id=order_id,
+                    user_id=str(user_id or ""),
+                    email=str(data.get("email") or ""),
+                    phone=str(data.get("phone") or ""),
+                    requested_rub=req_wallet_rub,
+                    order_total_rub=total_sum,
+                )
+                if spent_rub > 0:
+                    ACTIVE_ORDERS[order_id]["items"].append({
+                        "item_key": "referral_wallet_bonus",
+                        "name": "Списание бонусов кэшбэк-кошелька «МИШКА»",
+                        "qty": 1,
+                        "unit": "усл.",
+                        "price": -spent_rub,
+                        "is_work": False,
+                        "category": "bonus",
+                    })
+                    ACTIVE_ORDERS[order_id]["collected"].append(True)
+                    total_sum = round(max(0.0, total_sum - spent_rub), 2)
+                    ACTIVE_ORDERS[order_id]["total_sum"] = total_sum
+                    ACTIVE_ORDERS[order_id]["wallet_bonus_spent"] = spent_rub
+                    admin_text += f"\n💰 <b>Оплачено бонусами кошелька:</b> -{spent_rub:,.2f} ₽\n💵 <b>Итого с учётом бонусов: {total_sum:,.2f} ₽</b>"
+                    client_text += f"\n💰 <b>Списано бонусов кэшбэк-кошелька:</b> -{spent_rub:,.2f} ₽\n💵 <b>К оплате: {total_sum:,.2f} ₽</b>"
+            except Exception as w_err:
+                print(f"[WALLET SPEND WARN] {w_err}")
+
+        persist_active_orders()
         kb_admin = make_warehouse_keyboard(order_id)
 
         for a_id in ADMIN_CHAT_IDS:
@@ -917,3 +1006,77 @@ def api_order_pickup_collect_all(order_id):
     order["collected"] = [True] * len(items)
     persist_active_orders()
     return jsonify(_build_pickup_card_payload(oid, order, staff_actor=staff_actor)), 200
+
+
+# ==============================================================================
+# РЕФЕРАЛЬНЫЙ КЭШБЭК-КОШЕЛЁК МОНТАЖНИКОВ И ДИЛЕРОВ
+# ==============================================================================
+@orders_bp.route("/api/referral/profile", methods=["GET"])
+def api_referral_profile():
+    try:
+        load_ios_users()
+        actor = user_from_bearer(request, IOS_USERS_DB, builtin_staff_accounts_live())
+        uid = (actor or {}).get("id") or request.args.get("user_id", "")
+        email = (actor or {}).get("email") or request.args.get("email", "")
+        phone = (actor or {}).get("phone") or request.args.get("phone", "")
+        if not uid or str(uid) == "0":
+            uid = _extract_tg_uid_from_init_data(
+                request.args.get("init_data") or request.headers.get("X-Telegram-Init-Data") or ""
+            )
+        from referral_wallet import get_partner_dashboard
+        dash = get_partner_dashboard(user_id=str(uid), email=str(email), phone=str(phone))
+        return jsonify({"status": "ok", **dash}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@orders_bp.route("/api/referral/activate", methods=["POST"])
+def api_referral_activate():
+    try:
+        load_ios_users()
+        actor = user_from_bearer(request, IOS_USERS_DB, builtin_staff_accounts_live())
+        data = request.json or {}
+        uid = (actor or {}).get("id") or data.get("user_id") or ""
+        if not uid or str(uid) == "0":
+            uid = _extract_tg_uid_from_init_data(
+                data.get("init_data") or request.headers.get("X-Telegram-Init-Data") or ""
+            )
+        email = (actor or {}).get("email") or data.get("email") or ""
+        phone = (actor or {}).get("phone") or data.get("phone") or ""
+        name = (actor or {}).get("name") or data.get("name") or ""
+        from referral_wallet import get_or_create_partner_profile, get_partner_dashboard
+        partner = get_or_create_partner_profile(
+            user_id=str(uid),
+            email=str(email),
+            phone=str(phone),
+            name=str(name),
+            auto_create=True,
+        )
+        if not partner:
+            return jsonify({"status": "error", "message": "Укажите телефон или откройте приложение в Telegram для активации кошелька"}), 400
+        dash = get_partner_dashboard(user_id=str(uid), email=str(email), phone=str(phone))
+        return jsonify({"status": "ok", **dash}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@orders_bp.route("/api/referral/validate_promo", methods=["POST"])
+def api_referral_validate_promo():
+    try:
+        data = request.json or {}
+        code = str(data.get("promo_code") or "").strip()
+        uid = str(data.get("user_id") or "").strip()
+        if not uid or uid == "0":
+            uid = _extract_tg_uid_from_init_data(
+                data.get("init_data") or request.headers.get("X-Telegram-Init-Data") or ""
+            )
+        from referral_wallet import validate_promo_code
+        res = validate_promo_code(
+            code,
+            buyer_user_id=uid,
+            buyer_email=str(data.get("email") or ""),
+            buyer_phone=str(data.get("phone") or ""),
+        )
+        return jsonify({"status": "ok" if res.get("valid") else "error", **res}), 200 if res.get("valid") else 400
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
