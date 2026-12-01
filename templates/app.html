@@ -55,6 +55,8 @@
       <button type="button" class="tab-btn" id="admTabBtn_add" style="padding:9px 6px; font-size:0.8rem;" onclick="switchAdminSubTab('add')">➕ Добавить позицию</button>
       <button type="button" class="tab-btn" id="admTabBtn_schemes" style="padding:9px 6px; font-size:0.8rem;" onclick="switchAdminSubTab('schemes')">📝 Описания схем</button>
       <button type="button" class="tab-btn" id="admTabBtn_stock" style="padding:9px 6px; font-size:0.8rem;" onclick="switchAdminSubTab('stock')">📦 Склад / Остатки</button>
+      <button type="button" class="tab-btn" id="admTabBtn_dispatch" style="padding:9px 6px; font-size:0.8rem;" onclick="switchAdminSubTab('dispatch')">🚚 Шахматка</button>
+      <button type="button" class="tab-btn" id="admTabBtn_margin" style="padding:9px 6px; font-size:0.8rem;" onclick="switchAdminSubTab('margin')">💹 Маржа / Бонусы</button>
       <button type="button" class="tab-btn" id="admTabBtn_backup" style="padding:9px 6px; font-size:0.8rem;" onclick="switchAdminSubTab('backup')">💾 Бэкап / Excel</button>
     </div>
 
@@ -302,6 +304,86 @@
           <button type="button" onclick="runAdminRetentionNow(false)" style="background:#0369a1; border:none; color:#fff; border-radius:6px; padding:4px 9px; font-size:0.72rem; font-weight:700; cursor:pointer;">Проверить сейчас</button>
         </div>
         <div id="admRetentionStatsBox" style="font-size:0.75rem; color:#94a3b8;">Загрузка статистики очереди...</div>
+      </div>
+    </div>
+
+    <!-- ВКЛАДКА 7: ДИСПЕТЧЕРСКАЯ «ШАХМАТКА» РЕЙСОВ И БРИГАД -->
+    <div id="admSec_dispatch" style="display:none;">
+      <div style="background:#131b24; padding:12px; border-radius:10px; border:1px solid rgba(56,189,248,0.28); margin-bottom:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <strong style="color:#38bdf8; font-size:0.88rem;">🚚 Диспетчерская «шахматка» рейсов (7 дней)</strong>
+          <button type="button" onclick="loadAdminDispatchBoard()" style="background:#1e293b; border:1px solid #475569; color:#cbd5e1; border-radius:6px; padding:4px 9px; font-size:0.74rem; cursor:pointer;">🔄 Обновить</button>
+        </div>
+        <div style="display:flex; gap:6px; margin-bottom:8px; align-items:center;">
+          <label style="margin:0; font-size:0.75rem; color:#94a3b8; white-space:nowrap;">Дата старта:</label>
+          <input type="date" id="admDispatchDateFrom" onchange="loadAdminDispatchBoard()" style="margin-bottom:0; flex:1; padding:6px; font-size:0.78rem;">
+        </div>
+
+        <!-- Быстрое назначение заказа в рейс -->
+        <div style="background:#0f172a; border:1px solid rgba(255,255,255,0.08); border-radius:8px; padding:9px; margin-bottom:10px;">
+          <div style="font-size:0.76rem; font-weight:700; color:#fde047; margin-bottom:5px;">📅 Назначить заказ в рейс / бригаде:</div>
+          <div class="grid-2" style="margin-bottom:5px;">
+            <input type="text" id="dispOrderIdInput" placeholder="№ заказа (напр. 8a12bc34)" style="margin-bottom:0; padding:6px; font-size:0.76rem;">
+            <input type="date" id="dispDateInput" style="margin-bottom:0; padding:6px; font-size:0.76rem;">
+          </div>
+          <div class="grid-2" style="margin-bottom:5px;">
+            <select id="dispTimeSlotInput" style="margin-bottom:0; padding:6px; font-size:0.76rem;">
+              <option value="09:00-13:00">09:00–13:00 (Утро)</option>
+              <option value="13:00-17:00">13:00–17:00 (День)</option>
+              <option value="17:00-21:00">17:00–21:00 (Вечер)</option>
+            </select>
+            <input type="text" id="dispCrewInput" placeholder="Машина / Бригада (Газель №1)" style="margin-bottom:0; padding:6px; font-size:0.76rem;">
+          </div>
+          <div style="display:flex; gap:6px;">
+            <input type="text" id="dispTripGroupInput" placeholder="Группа рейса (Рейс-1)" style="margin-bottom:0; flex:1; padding:6px; font-size:0.76rem;">
+            <button type="button" onclick="saveDispatchSlotFromForm()" style="background:#16a34a; border:none; color:#fff; border-radius:7px; padding:0 12px; font-size:0.76rem; font-weight:700; cursor:pointer;">Назначить</button>
+          </div>
+        </div>
+
+        <div id="admDispatchUnscheduledBox" style="margin-bottom:10px;"></div>
+        <div id="admDispatchDaysBox" style="max-height:360px; overflow-y:auto; font-size:0.76rem;">
+          Нажмите «Обновить» для загрузки шахматки рейсов...
+        </div>
+      </div>
+    </div>
+
+    <!-- ВКЛАДКА 8: АВТОКОНТРОЛЬ МАРЖИ И РЕФЕРАЛЬНЫЕ ПАРТНЁРЫ -->
+    <div id="admSec_margin" style="display:none;">
+      <div style="background:#131b24; padding:12px; border-radius:10px; border:1px solid rgba(245,158,11,0.3); margin-bottom:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <strong style="color:#fde047; font-size:0.86rem;">💹 Автоконтроль маржинальности (по себестоимости)</strong>
+          <button type="button" onclick="loadAdminMarginReport()" style="background:#1e293b; border:1px solid #475569; color:#cbd5e1; border-radius:6px; padding:4px 9px; font-size:0.74rem; cursor:pointer;">🔄 Проверить</button>
+        </div>
+        <div style="font-size:0.72rem; color:#94a3b8; margin-bottom:6px;">
+          Себестоимость <code>cost_price</code> задаётся в Excel-шаблоне прайса. Система автоматически контролирует порог маржи.
+        </div>
+        <div id="admMarginReportBox" style="max-height:220px; overflow-y:auto; font-size:0.75rem; color:#cbd5e1;">
+          Нажмите «Проверить» для расчёта маржинальности...
+        </div>
+      </div>
+
+      <div style="background:#131b24; padding:12px; border-radius:10px; border:1px solid rgba(34,197,94,0.3);">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <strong style="color:#4ade80; font-size:0.86rem;">🤝 Реферальные партнёры и кэшбэк-кошельки</strong>
+          <button type="button" onclick="loadAdminReferralsList()" style="background:#1e293b; border:1px solid #475569; color:#cbd5e1; border-radius:6px; padding:4px 9px; font-size:0.74rem; cursor:pointer;">🔄 Обновить</button>
+        </div>
+        <div style="background:#0f172a; padding:8px; border-radius:8px; border:1px solid rgba(255,255,255,0.08); margin-bottom:8px;">
+          <div class="grid-2" style="margin-bottom:5px;">
+            <input type="text" id="admRefPartnerId" placeholder="ID партнёра (TG ID / Email)" style="margin-bottom:0; padding:6px; font-size:0.75rem;">
+            <input type="text" id="admRefPromoCode" placeholder="Промокод (напр. MK-IVAN)" style="margin-bottom:0; padding:6px; font-size:0.75rem;">
+          </div>
+          <div class="grid-2" style="margin-bottom:5px;">
+            <input type="text" id="admRefPartnerName" placeholder="Имя монтажника / бригады" style="margin-bottom:0; padding:6px; font-size:0.75rem;">
+            <input type="number" id="admRefCashbackPct" value="5" step="any" placeholder="Кэшбэк %" style="margin-bottom:0; padding:6px; font-size:0.75rem;">
+          </div>
+          <div style="display:flex; gap:6px;">
+            <input type="number" id="admRefAdjustRub" placeholder="+/- баланс ₽ (напр. -5000)" style="margin-bottom:0; flex:1; padding:6px; font-size:0.75rem;">
+            <button type="button" onclick="saveAdminReferralPartner()" style="background:#16a34a; border:none; color:#fff; border-radius:7px; padding:0 12px; font-size:0.75rem; font-weight:700; cursor:pointer;">Сохранить</button>
+          </div>
+        </div>
+        <div id="admReferralsListBox" style="max-height:200px; overflow-y:auto; font-size:0.75rem; color:#cbd5e1;">
+          Нажмите «Обновить» для загрузки партнёров...
+        </div>
       </div>
     </div>
 
@@ -697,6 +779,24 @@
     <input type="text" id="contactCompany" placeholder="Например: ООО АкваСтрой / Частный монтаж">
     <label id="lblContactPhone">Телефон для связи:</label>
     <input type="tel" id="contactPhone" placeholder="+7 (___) ___-__-__">
+
+    <!-- ПРОМОКОД МОНТАЖНИКА И КЭШБЭК-КОШЕЛЁК -->
+    <div style="margin-top:10px; padding-top:10px; border-top:1px solid rgba(255,255,255,0.08);">
+      <div style="display:flex; gap:6px; align-items:center;">
+        <input type="text" id="orderPromoCodeInput" placeholder="🎟 Промокод монтажника (если есть)" style="margin-bottom:0; flex:1; padding:8px 10px; font-size:0.8rem; text-transform:uppercase;">
+        <button type="button" onclick="applyOrderPromoCode()" style="background:#0f766e; border:none; color:#fff; border-radius:8px; padding:8px 12px; font-size:0.78rem; font-weight:700; cursor:pointer;">Применить</button>
+      </div>
+      <div id="promoCodeStatusHint" style="display:none; font-size:0.74rem; margin-top:5px;"></div>
+
+      <div style="margin-top:8px;">
+        <button type="button" onclick="toggleInstallerWalletModal()" style="width:100%; background:#1e293b; border:1px solid rgba(250,204,21,0.4); color:#fde047; border-radius:8px; padding:7px 10px; font-size:0.78rem; font-weight:700; cursor:pointer;">
+          💰 Бонусный кошелёк монтажника (кэшбэк и промокод)
+        </button>
+        <div id="installerWalletModal" style="display:none; margin-top:8px; background:#0f172a; border:1px solid rgba(250,204,21,0.35); border-radius:10px; padding:10px; font-size:0.78rem;">
+          Загрузка кошелька...
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- КНОПКИ ДЛЯ МОНТАЖНИКОВ И КЛИЕНТОВ: PDF-КП С МАРЖОЙ + ЧЕРНОВИКИ ОБЪЕКТОВ -->
@@ -812,9 +912,13 @@
       <button onclick="closeOrderHistory()" style="background: transparent; border: none; color: #94a3b8; font-size: 1.3rem; cursor: pointer;">✖</button>
     </div>
     
-    <div style="display:flex; gap:6px; margin-bottom:10px;">
+    <div style="display:flex; gap:6px; margin-bottom:6px;">
       <input type="tel" id="historyPhoneFilterInput" placeholder="Поиск по телефону: +7 (___) ___-__-__" style="margin-bottom:0; flex:1; padding:8px 10px; font-size:0.82rem;">
       <button type="button" onclick="openOrderHistory(true)" style="background:#0f766e; border:none; color:#fff; border-radius:8px; padding:0 12px; font-weight:700; font-size:0.8rem; cursor:pointer;">Найти</button>
+    </div>
+    <div style="display:flex; gap:6px; margin-bottom:10px;">
+      <input type="text" id="quickPickupOrderIdInput" placeholder="📦 Сборка по № заказа (напр. 8a12bc34)" style="margin-bottom:0; flex:1; padding:7px 10px; font-size:0.8rem;">
+      <button type="button" onclick="const v=(document.getElementById('quickPickupOrderIdInput')?.value||'').replace(/^#/,'').trim(); if(v){ closeOrderHistory(); openPickupOrderCardFromUrl(v); }" style="background:#2563eb; border:none; color:#fff; border-radius:8px; padding:0 12px; font-weight:700; font-size:0.78rem; cursor:pointer;">Открыть сборку</button>
     </div>
 
     <div id="history-list-box" style="max-height: 380px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;">
