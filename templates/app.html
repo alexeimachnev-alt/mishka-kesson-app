@@ -344,13 +344,13 @@
     <!-- ВКЛАДКА: УПРАВЛЕНИЕ КЛИЕНТАМИ / ПЕРСОНАЛЬНЫЕ СКИДКИ И НАЦЕНКИ -->
     <div id="admSec_discounts" style="display:none;">
       <div style="background:#131b24; padding:12px; border-radius:10px; border:1px solid rgba(255,255,255,0.08); margin-bottom:10px;">
-        <div style="font-size:0.9rem; font-weight:700; color:#fde047; margin-bottom:6px;">🏷 Назначить персональную скидку или наценку по Telegram ID</div>
+        <div style="font-size:0.9rem; font-weight:700; color:#fde047; margin-bottom:6px;">🏷 Персональная скидка / наценка (TG ID, Email или Телефон)</div>
         <p style="font-size:0.76rem; color:#94a3b8; margin-top:0; margin-bottom:10px; line-height:1.35;">
-          Укажите цифровой Telegram ID клиента (он отображается в каждом заказе в строке <code>🆔 Telegram ID</code>). Смета клиента будет пересчитываться автоматически.
+          Укажите цифровой Telegram ID, Email (из iOS/Android) или телефон клиента. Смета клиента будет пересчитываться автоматически на всех устройствах.
         </p>
 
-        <label>🆔 Цифровой Telegram ID клиента:</label>
-        <input type="text" id="admDiscTgId" placeholder="Например: 123456789" style="font-weight:700;">
+        <label>🆔 Telegram ID / Email / Телефон клиента:</label>
+        <input type="text" id="admDiscTgId" placeholder="123456789 или client@mail.ru или +7903..." style="font-weight:700;">
 
         <div class="grid-2">
           <div>
@@ -486,6 +486,38 @@
           💾 Сохранить все изменения на сервере (+ Бэкап в ТГ)
         </button>
 
+        <div style="margin-top:14px; padding-top:12px; border-top:1px solid rgba(255,255,255,0.12);">
+          <div style="font-size:0.88rem; font-weight:800; color:#4ade80; margin-bottom:6px;">📊 Управление прайсом и аналитикой через Excel (.xlsx)</div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin-bottom:8px;">
+            <button type="button" class="btn-submit" style="background:#0f766e; margin:0; padding:10px 6px; font-size:0.78rem;" onclick="downloadAdminExcelTemplate()">
+              📥 Скачать прайс (.xlsx)
+            </button>
+            <button type="button" class="btn-submit" style="background:#4338ca; margin:0; padding:10px 6px; font-size:0.78rem;" onclick="downloadAdminExcelAnalytics()">
+              📈 Аналитика заказов (.xlsx)
+            </button>
+          </div>
+          <label style="color:#93c5fd; font-size:0.78rem;">📤 Загрузить обновлённый прайс-лист <code>.xlsx</code> (с проверкой перед применением):</label>
+          <input type="file" id="admImportExcelFile" accept=".xlsx" onchange="previewAdminExcelUpload(this)" style="padding:8px; margin-bottom:6px;">
+          <div id="admExcelPreviewBox" style="display:none; background:#0f172a; border:1px solid #38bdf8; border-radius:9px; padding:10px; margin-bottom:10px; font-size:0.78rem;"></div>
+
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; margin:8px 0;">
+            <button type="button" class="btn-submit" style="background:#334155; margin:0; padding:9px 6px; font-size:0.76rem;" onclick="syncCloudCatalog('push')">
+              ☁️ Выгрузить в Google Sheets
+            </button>
+            <button type="button" class="btn-submit" style="background:#334155; margin:0; padding:9px 6px; font-size:0.76rem;" onclick="syncCloudCatalog('pull')">
+              🔄 Загрузить из Google Sheets
+            </button>
+          </div>
+
+          <div style="margin-top:8px; padding-top:8px; border-top:1px dashed rgba(255,255,255,0.12);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+              <span style="font-size:0.78rem; color:#fde047; font-weight:700;">⏪ Откат прайса на прошлую версию:</span>
+              <button type="button" onclick="loadAdminSnapshotsList()" style="background:#1e293b; border:1px solid #475569; color:#cbd5e1; border-radius:6px; padding:3px 8px; font-size:0.72rem; cursor:pointer;">Обновить</button>
+            </div>
+            <div id="admSnapshotsList" style="font-size:0.74rem; color:#94a3b8;">Нажмите «Обновить», чтобы загрузить список точек отката.</div>
+          </div>
+        </div>
+
         <div style="margin-top:14px; padding-top:12px; border-top:1px solid rgba(255,255,255,0.1);">
           <label style="color:#93c5fd;">📂 Восстановить базу из файла <code>catalog_config.json</code>:</label>
           <input type="file" id="admImportFile" accept=".json" onchange="importAdminConfigFile(this)" style="padding:8px; margin-bottom:0;">
@@ -536,6 +568,15 @@
 
       <!-- НАГЛЯДНАЯ ВИЗУАЛИЗАЦИЯ И ОПИСАНИЕ ВЫБРАННОЙ СХЕМЫ -->
       <div id="scheme_info_container" class="scheme-info-box"></div>
+
+      <!-- УМНЫЙ ИНЖЕНЕРНЫЙ КОНТРОЛЬ И СРАВНЕНИЕ 3 СХЕМ -->
+      <div id="wellSmartHints" style="display:none; margin-top:8px; padding:9px 11px; border-radius:9px; font-size:0.78rem; line-height:1.4;"></div>
+      <div style="margin-top:8px;">
+        <button type="button" onclick="toggleCompareThreeSchemes()" style="width:100%; background:#1e293b; border:1px solid #38bdf8; color:#93c5fd; border-radius:8px; padding:8px 10px; font-size:0.8rem; font-weight:700; cursor:pointer;">
+          ⚖️ Сравнить все 3 схемы обустройства по вашим параметрам
+        </button>
+        <div id="compareThreeSchemesBox" style="display:none; margin-top:8px; background:#0f172a; border:1px solid rgba(56,189,248,0.35); border-radius:10px; padding:10px;"></div>
+      </div>
 
       <div id="kesson_model_box" style="margin-top:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
@@ -854,6 +895,69 @@
     <input type="text" id="contactCompany" placeholder="Например: ООО АкваСтрой / Частный монтаж">
     <label id="lblContactPhone">Телефон для связи:</label>
     <input type="tel" id="contactPhone" placeholder="+7 (___) ___-__-__">
+  </div>
+
+  <!-- КНОПКИ ДЛЯ МОНТАЖНИКОВ И КЛИЕНТОВ: PDF-КП С МАРЖОЙ + ЧЕРНОВИКИ ОБЪЕКТОВ -->
+  <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:10px;">
+    <button type="button" class="btn-submit" style="background:#0f766e; margin:0; padding:11px 8px; font-size:0.82rem;" onclick="toggleClientPdfModal()">
+      📄 КП в PDF (с маржой)
+    </button>
+    <button type="button" class="btn-submit" style="background:#334155; margin:0; padding:11px 8px; font-size:0.82rem;" onclick="toggleClientDraftsModal()">
+      💾 Черновики смет
+    </button>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО ГЕНЕРАЦИИ КП ДЛЯ КОНЕЧНОГО КЛИЕНТА -->
+  <div id="clientPdfModal" style="display:none; background:#16202c; border:1.5px solid #14b8a6; border-radius:12px; padding:12px; margin-bottom:12px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <strong style="color:#5eead4; font-size:0.9rem;">📄 Коммерческое предложение (PDF)</strong>
+      <button type="button" onclick="toggleClientPdfModal(false)" style="background:none; border:none; color:#94a3b8; font-size:16px; cursor:pointer;">✕</button>
+    </div>
+    <p style="font-size:0.75rem; color:#94a3b8; margin:0 0 8px;">
+      Сформируйте красивый PDF для вашего заказчика. Ваша дилерская скидка будет скрыта, а выбранная наценка распределится по позициям.
+    </p>
+    <label style="font-size:0.78rem;">Название объекта / проекта:</label>
+    <input type="text" id="pdfProjectTitle" placeholder="Обустройство скважины (СНТ Берёзка)">
+    <div class="grid-2">
+      <div>
+        <label style="font-size:0.78rem;">Имя заказчика:</label>
+        <input type="text" id="pdfClientName" placeholder="Иван Петрович">
+      </div>
+      <div>
+        <label style="font-size:0.78rem;">Ваша компания / бригада:</label>
+        <input type="text" id="pdfInstallerCompany" placeholder="ООО АкваМонтаж">
+      </div>
+    </div>
+    <div class="grid-2">
+      <div>
+        <label style="font-size:0.78rem;">Режим вашей наценки:</label>
+        <select id="pdfMarginMode">
+          <option value="none">Без наценки (по текущей смете)</option>
+          <option value="percent" selected>Накинуть процент (%)</option>
+          <option value="fixed">Добавить фикс. сумму (₽)</option>
+        </select>
+      </div>
+      <div>
+        <label style="font-size:0.78rem;">Значение (% или ₽):</label>
+        <input type="number" id="pdfMarginValue" value="15" step="any">
+      </div>
+    </div>
+    <button type="button" class="btn-submit" style="background:#0d9488; margin:4px 0 0; padding:11px;" onclick="downloadCommercialProposalPdf()">
+      ⬇️ Скачать готовое КП в PDF
+    </button>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО ЧЕРНОВИКОВ СМЕТ -->
+  <div id="clientDraftsModal" style="display:none; background:#16202c; border:1.5px solid #64748b; border-radius:12px; padding:12px; margin-bottom:12px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+      <strong style="color:#e2e8f0; font-size:0.9rem;">💾 Сохранённые черновики смет</strong>
+      <button type="button" onclick="toggleClientDraftsModal(false)" style="background:none; border:none; color:#94a3b8; font-size:16px; cursor:pointer;">✕</button>
+    </div>
+    <div style="display:flex; gap:6px; margin-bottom:10px;">
+      <input type="text" id="draftTitleInput" placeholder="Название объекта (напр. КП Истра уч. 12)" style="margin-bottom:0; flex:1;">
+      <button type="button" onclick="saveCurrentEstimateDraft()" style="background:#2563eb; border:none; color:#fff; border-radius:8px; padding:0 12px; font-weight:700; font-size:0.8rem; cursor:pointer;">Сохранить</button>
+    </div>
+    <div id="clientDraftsListBox" style="font-size:0.78rem; color:#94a3b8;">Загрузка черновиков...</div>
   </div>
 
   <button class="btn-submit" id="btnSubmit" onclick="sendOrder()">Отправить заказ на склад</button>
@@ -1586,6 +1690,7 @@
       }
 
       recalcAndRender();
+      try { runWellSmartChecks(); } catch(e) {}
     }
 
     function ensureMandatoryHeatCableKit() {
@@ -2143,12 +2248,14 @@
           <div style="font-size:12px; color:#94a3b8; margin-bottom:6px;">
             <b>Адрес/Получение:</b> ${ord.delivery_type || ''} (${ord.delivery_info || '-'})
           </div>
-          <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; font-weight:700;">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; font-weight:700; gap:8px;">
             <span style="color:#4ade80;">Сумма: ${totalFormatted} ₽</span>
+            <button type="button" onclick="repeatOrderFromHistory(${idx})" style="background:#1e3a8a; border:1px solid #3b82f6; color:#93c5fd; border-radius:7px; padding:5px 10px; font-size:0.75rem; font-weight:700; cursor:pointer;">🔄 Повторить</button>
           </div>
         </div>`;
       });
 
+      window._LAST_LOADED_ORDERS = orders;
       listContainer.innerHTML = html;
     }
 
@@ -2994,8 +3101,8 @@
         return;
       }
       const targetTgId = (document.getElementById('admDiscTgId').value || '').trim();
-      if (!targetTgId || !/^\d+$/.test(targetTgId)) {
-        alert('Введите корректный цифровой Telegram ID клиента (только цифры, например: 123456789)!');
+      if (!targetTgId) {
+        alert('Введите Telegram ID, Email или телефон клиента!');
         document.getElementById('admDiscTgId').focus();
         return;
       }
@@ -3535,6 +3642,387 @@
     if (currentOrderMode === 'works') {
       renderWorksList();
     }
+  
+    // =========================================================================
+    // РАСШИРЕНИЯ: УМНЫЕ ПОДСКАЗКИ, СРАВНЕНИЕ 3 СХЕМ, PDF-КП, ЧЕРНОВИКИ, EXCEL
+    // =========================================================================
+    function runWellSmartChecks() {
+      const box = document.getElementById('wellSmartHints');
+      if (!box) return;
+      const warnings = [];
+      const depth = parseFloat(document.getElementById('pump_depth')?.value || 40) || 0;
+      const d1 = parseFloat(document.getElementById('trench_distance')?.value || 15) || 0;
+      const houses = parseInt(document.getElementById('houses_count')?.value || '1', 10);
+      const d2 = houses === 2 ? (parseFloat(document.getElementById('trench_distance_2')?.value || 15) || 0) : 0;
+      const totalDist = d1 + d2;
+      const equip = document.getElementById('equip_type')?.value || 'kesson_vfd';
+      const pumpSel = document.getElementById('chosen_pump');
+      const tankSel = document.getElementById('chosen_tank');
+
+      if (pumpSel && pumpSel.value && pumpSel.value !== 'pump_none') {
+        const optText = pumpSel.options[pumpSel.selectedIndex]?.text || '';
+        const headMatch = optText.match(/[НH]\s*[-=]?\s*(\d+)\s*м/i);
+        if (headMatch) {
+          const pumpHead = parseInt(headMatch[1], 10);
+          const reqHead = Math.round(depth + (totalDist / 10) + 35);
+          if (pumpHead < reqHead) {
+            warnings.push(`⚠️ <b>Проверка напора насоса:</b> для глубины ${depth} м и трассы ${totalDist} м требуется напор от <b>${reqHead} м</b>, а у выбранного насоса максимальный напор <b>${pumpHead} м</b>. Рекомендуем выбрать модель мощнее.`);
+          }
+        }
+      }
+
+      if (equip === 'kesson_vfd' && tankSel) {
+        const tv = tankSel.value || '';
+        if (tv.includes('100') || tv.includes('150') || tv.includes('200') || tv.includes('300')) {
+          warnings.push(`💡 <b>Совет по ЧРП:</b> для системы с частотным преобразователем большой гидробак не обязателен — достаточно компактного бака на 8–24 л (экономия места и бюджета).`);
+        }
+      }
+
+      if (warnings.length === 0) {
+        box.style.display = 'none';
+        box.innerHTML = '';
+      } else {
+        box.style.display = 'block';
+        box.style.background = 'rgba(245, 158, 11, 0.14)';
+        box.style.border = '1px solid rgba(245, 158, 11, 0.45)';
+        box.style.color = '#fde68a';
+        box.innerHTML = warnings.join('<br style="margin-bottom:4px;">');
+      }
+    }
+
+    async function toggleCompareThreeSchemes() {
+      const box = document.getElementById('compareThreeSchemesBox');
+      if (!box) return;
+      if (box.style.display === 'block') {
+        box.style.display = 'none';
+        return;
+      }
+      box.style.display = 'block';
+      box.innerHTML = '<div style="text-align:center; color:#94a3b8; font-size:0.78rem;">⏳ Считаем 3 варианта по актуальному прайсу...</div>';
+
+      const basePayload = {
+        user_id: getCurrentTelegramUserId(),
+        depth: parseFloat(document.getElementById('pump_depth')?.value || 40) || 40,
+        distance: parseFloat(document.getElementById('trench_distance')?.value || 15) || 15,
+        distance_2: parseFloat(document.getElementById('trench_distance_2')?.value || 15) || 15,
+        houses_count: parseInt(document.getElementById('houses_count')?.value || '1', 10),
+        chosen_kesson: document.getElementById('chosen_kesson')?.value || 'kesson_m1',
+        price_tier: document.getElementById('kesson_price_tier')?.value || 'dealer',
+        chosen_tank: document.getElementById('chosen_tank')?.value || 'tank_100vt',
+        chosen_pump: document.getElementById('chosen_pump')?.value || 'pump_none',
+        include_heat_cable: document.getElementById('include_heat_cable')?.checked || false,
+        heat_cable_length: parseFloat(document.getElementById('heat_cable_length')?.value || 3) || 3,
+      };
+
+      const variants = [
+        { key: 'adapter', title: 'Адаптер TIM', desc: 'Оборудование в тёплом доме', tank: 'tank_100vt' },
+        { key: 'kesson_ga', title: 'Кессон + ГА', desc: 'Классика с реле давления', tank: 'tank_100vt' },
+        { key: 'kesson_vfd', title: 'Кессон + ЧП', desc: 'Постоянное давление без скачков', tank: 'tank_8bw' },
+      ];
+
+      try {
+        const results = await Promise.all(variants.map(async v => {
+          const r = await fetch('/api/calculate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...basePayload, equip_type: v.key, chosen_tank: v.tank }),
+          });
+          const d = await r.json();
+          return { ...v, total: d.total || 0 };
+        }));
+
+        box.innerHTML = `<div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px;">` +
+          results.map(r => `
+            <div onclick="document.getElementById('equip_type').value='${r.key}'; calcWell(); document.getElementById('compareThreeSchemesBox').style.display='none';"
+                 style="background:#17212b; border:1px solid rgba(56,189,248,0.3); border-radius:8px; padding:8px 6px; text-align:center; cursor:pointer;">
+              <div style="font-weight:800; color:#38bdf8; font-size:0.78rem;">${r.title}</div>
+              <div style="font-size:0.68rem; color:#94a3b8; margin:3px 0;">${r.desc}</div>
+              <div style="font-weight:800; color:#4ade80; font-size:0.82rem; margin-top:4px;">${Math.round(r.total).toLocaleString('ru-RU')} ₽</div>
+              <div style="font-size:0.66rem; color:#93c5fd; margin-top:3px;">Выбрать ➔</div>
+            </div>
+          `).join('') + `</div>`;
+      } catch (err) {
+        box.innerHTML = `<div style="color:#fca5a5; font-size:0.76rem;">Ошибка расчёта сравнения: ${err.message}</div>`;
+      }
+    }
+
+    function toggleClientPdfModal(forceState) {
+      const m = document.getElementById('clientPdfModal');
+      if (!m) return;
+      const show = (typeof forceState === 'boolean') ? forceState : (m.style.display === 'none');
+      m.style.display = show ? 'block' : 'none';
+      if (show) {
+        const comp = document.getElementById('contactCompany')?.value || '';
+        if (comp && !document.getElementById('pdfInstallerCompany').value) {
+          document.getElementById('pdfInstallerCompany').value = comp;
+        }
+      }
+    }
+
+    async function downloadCommercialProposalPdf() {
+      const items = (typeof currentItems !== 'undefined' && Array.isArray(currentItems)) ? currentItems : [];
+      if (!items.length) {
+        alert('Смета пуста! Выберите оборудование или работы перед формированием КП.');
+        return;
+      }
+      const payload = {
+        items: items,
+        project_title: document.getElementById('pdfProjectTitle')?.value || 'Обустройство скважины под ключ',
+        client_name: document.getElementById('pdfClientName')?.value || 'Заказчик',
+        installer_company: document.getElementById('pdfInstallerCompany')?.value || document.getElementById('contactCompany')?.value || 'ПК «МИШКА»',
+        installer_name: document.getElementById('contactName')?.value || '',
+        installer_phone: document.getElementById('contactPhone')?.value || '',
+        margin_mode: document.getElementById('pdfMarginMode')?.value || 'none',
+        margin_value: parseFloat(document.getElementById('pdfMarginValue')?.value || '0') || 0,
+      };
+      try {
+        const res = await fetch('/api/quote/pdf', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          alert(err.message || 'Ошибка генерации PDF');
+          return;
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'KP_Mishka.pdf';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+      } catch (e) {
+        alert('Ошибка скачивания PDF: ' + e.message);
+      }
+    }
+
+    function toggleClientDraftsModal(forceState) {
+      const m = document.getElementById('clientDraftsModal');
+      if (!m) return;
+      const show = (typeof forceState === 'boolean') ? forceState : (m.style.display === 'none');
+      m.style.display = show ? 'block' : 'none';
+      if (show) loadClientDraftsList();
+    }
+
+    async function loadClientDraftsList() {
+      const box = document.getElementById('clientDraftsListBox');
+      if (!box) return;
+      const uid = getCurrentTelegramUserId();
+      const phone = document.getElementById('contactPhone')?.value || '';
+      try {
+        const res = await fetch(`/api/drafts?user_id=${uid}&phone=${encodeURIComponent(phone)}`);
+        const data = await res.json();
+        const drafts = data.drafts || [];
+        if (!drafts.length) {
+          box.innerHTML = '<div style="padding:6px 0; color:#94a3b8;">У вас пока нет сохранённых черновиков.</div>';
+          return;
+        }
+        window._CLIENT_DRAFTS_CACHE = drafts;
+        box.innerHTML = drafts.map((d, idx) => `
+          <div style="display:flex; justify-content:space-between; align-items:center; background:#0f172a; border:1px solid rgba(255,255,255,0.08); border-radius:8px; padding:7px 9px; margin-bottom:5px;">
+            <div>
+              <div style="font-weight:700; color:#f8fafc;">${d.title}</div>
+              <div style="font-size:0.7rem; color:#94a3b8;">${d.updated_at} • ${(d.total_sum || 0).toLocaleString('ru-RU')} ₽</div>
+            </div>
+            <div style="display:flex; gap:5px;">
+              <button type="button" onclick="applyClientDraft(${idx})" style="background:#16a34a; border:none; color:#fff; border-radius:6px; padding:5px 8px; font-weight:700; font-size:0.72rem; cursor:pointer;">Открыть</button>
+              <button type="button" onclick="deleteClientDraftItem('${d.draft_id}')" style="background:#7f1d1d; border:none; color:#fecaca; border-radius:6px; padding:5px 7px; font-size:0.72rem; cursor:pointer;">✕</button>
+            </div>
+          </div>
+        `).join('');
+      } catch (e) {
+        box.innerHTML = '<div style="color:#fca5a5;">Не удалось загрузить черновики.</div>';
+      }
+    }
+
+    async function saveCurrentEstimateDraft() {
+      const items = (typeof currentItems !== 'undefined' && Array.isArray(currentItems)) ? currentItems : [];
+      const total = items.reduce((acc, it) => acc + (parseFloat(it.price || 0) * parseFloat(it.qty || 1)), 0);
+      const state = {
+        equip_type: document.getElementById('equip_type')?.value,
+        chosen_kesson: document.getElementById('chosen_kesson')?.value,
+        kesson_price_tier: document.getElementById('kesson_price_tier')?.value,
+        chosen_tank: document.getElementById('chosen_tank')?.value,
+        chosen_pump: document.getElementById('chosen_pump')?.value,
+        pump_depth: document.getElementById('pump_depth')?.value,
+        trench_distance: document.getElementById('trench_distance')?.value,
+        trench_distance_2: document.getElementById('trench_distance_2')?.value,
+        houses_count: document.getElementById('houses_count')?.value,
+        include_heat_cable: document.getElementById('include_heat_cable')?.checked,
+        heat_cable_length: document.getElementById('heat_cable_length')?.value,
+        items: items,
+      };
+      const title = (document.getElementById('draftTitleInput')?.value || '').trim();
+      await fetch('/api/drafts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: getCurrentTelegramUserId(),
+          phone: document.getElementById('contactPhone')?.value || '',
+          title: title,
+          total_sum: total,
+          items_count: items.length,
+          state: state,
+        }),
+      });
+      document.getElementById('draftTitleInput').value = '';
+      loadClientDraftsList();
+    }
+
+    function applyClientDraft(idx) {
+      const d = (window._CLIENT_DRAFTS_CACHE || [])[idx];
+      if (!d || !d.state) return;
+      const st = d.state;
+      ['equip_type', 'chosen_kesson', 'kesson_price_tier', 'chosen_tank', 'chosen_pump', 'pump_depth', 'trench_distance', 'trench_distance_2', 'houses_count', 'heat_cable_length'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el && st[id] !== undefined && st[id] !== null) el.value = st[id];
+      });
+      const hc = document.getElementById('include_heat_cable');
+      if (hc && st.include_heat_cable !== undefined) hc.checked = !!st.include_heat_cable;
+      calcWell(true);
+      toggleClientDraftsModal(false);
+    }
+
+    async function deleteClientDraftItem(draftId) {
+      await fetch(`/api/drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' });
+      loadClientDraftsList();
+    }
+
+    function repeatOrderFromHistory(idx) {
+      const ord = (window._LAST_LOADED_ORDERS || [])[idx];
+      if (!ord || !Array.isArray(ord.items) || !ord.items.length) return;
+      if (typeof currentItems !== 'undefined') {
+        currentItems = ord.items.map(it => ({ ...it }));
+        if (typeof recalcAndRender === 'function') recalcAndRender();
+      }
+      closeOrderHistory();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function downloadAdminExcelTemplate() {
+      const uid = getEffectiveAdminId();
+      window.open(`/api/admin/catalog/export.xlsx?user_id=${uid}`, '_blank');
+    }
+
+    function downloadAdminExcelAnalytics() {
+      const uid = getEffectiveAdminId();
+      window.open(`/api/admin/analytics/export.xlsx?user_id=${uid}`, '_blank');
+    }
+
+    async function previewAdminExcelUpload(inputEl) {
+      const file = inputEl.files && inputEl.files[0];
+      if (!file) return;
+      const uid = getEffectiveAdminId();
+      const box = document.getElementById('admExcelPreviewBox');
+      box.style.display = 'block';
+      box.innerHTML = '⏳ Проверяем Excel-файл...';
+
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('user_id', String(uid));
+
+      try {
+        const res = await fetch('/api/admin/catalog/import/preview', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (data.status !== 'ok') {
+          const errs = (data.errors || []).map(e => `<li>${e}</li>`).join('');
+          box.innerHTML = `<div style="color:#fca5a5; font-weight:700;">⚠️ ${data.message || 'Ошибка файла'}</div><ul style="margin:4px 0 0 16px; color:#fecaca;">${errs}</ul>`;
+          return;
+        }
+        const st = data.stats;
+        const warns = (data.warnings || []).map(w => `<div style="color:#fde047;">⚠️ ${w}</div>`).join('');
+        const diffs = (data.changes_preview || []).slice(0, 10).map(c =>
+          `<div>• [${c.sheet}] ${c.name}: ${c.action === 'Цена' ? `${c.old_price} → <b>${c.new_price} ₽</b>` : c.action}</div>`
+        ).join('');
+        box.innerHTML = `
+          <div style="font-weight:800; color:#4ade80; margin-bottom:4px;">✅ Файл проверен: ${data.filename}</div>
+          <div>Обновлено цен: <b>${st.updated_prices}</b> • Добавлено: <b>${st.added}</b> • Удалено: <b>${st.deleted}</b></div>
+          ${warns ? `<div style="margin-top:5px;">${warns}</div>` : ''}
+          ${diffs ? `<div style="margin-top:5px; color:#cbd5e1;">${diffs}</div>` : ''}
+          <button type="button" class="btn-submit" style="background:#16a34a; margin:8px 0 0; padding:10px;" onclick="commitAdminExcelImport('${data.preview_token}')">
+            ✅ Применить изменения из Excel
+          </button>
+        `;
+      } catch (e) {
+        box.innerHTML = `<div style="color:#fca5a5;">Ошибка загрузки: ${e.message}</div>`;
+      }
+    }
+
+    async function commitAdminExcelImport(token) {
+      const uid = getEffectiveAdminId();
+      const box = document.getElementById('admExcelPreviewBox');
+      try {
+        const res = await fetch('/api/admin/catalog/import/commit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: uid, preview_token: token }),
+        });
+        const data = await res.json();
+        if (data.status !== 'ok') {
+          alert(data.message || 'Ошибка применения прайса');
+          return;
+        }
+        if (data.config) syncDOMFromServerConfig(data.config);
+        box.innerHTML = `<div style="color:#4ade80; font-weight:700;">🎉 ${data.summary}</div>`;
+        loadAdminSnapshotsList();
+      } catch (e) {
+        alert('Ошибка: ' + e.message);
+      }
+    }
+
+    async function syncCloudCatalog(direction) {
+      const uid = getEffectiveAdminId();
+      const res = await fetch('/api/admin/catalog/sync_cloud', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: uid, direction: direction }),
+      });
+      const data = await res.json();
+      alert(data.message || (data.status === 'ok' ? 'Готово' : 'Ошибка'));
+      if (data.config) syncDOMFromServerConfig(data.config);
+    }
+
+    async function loadAdminSnapshotsList() {
+      const uid = getEffectiveAdminId();
+      const box = document.getElementById('admSnapshotsList');
+      if (!box) return;
+      const res = await fetch(`/api/admin/catalog/snapshots?user_id=${uid}`);
+      const data = await res.json();
+      const snaps = data.snapshots || [];
+      if (!snaps.length) {
+        box.innerHTML = 'Сохранённых точек отката пока нет.';
+        return;
+      }
+      box.innerHTML = snaps.slice(0, 8).map(s => `
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.06);">
+          <span>${s.created_at} — ${s.reason}</span>
+          <button type="button" onclick="rollbackCatalogToSnapshot('${s.snapshot_id}')" style="background:#b45309; border:none; color:#fff; border-radius:5px; padding:3px 7px; font-size:0.7rem; cursor:pointer;">Откатить</button>
+        </div>
+      `).join('');
+    }
+
+    async function rollbackCatalogToSnapshot(snapId) {
+      if (!confirm('Откатить прайс-лист и каталог к этой резервной точке?')) return;
+      const uid = getEffectiveAdminId();
+      const res = await fetch('/api/admin/catalog/rollback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: uid, snapshot_id: snapId }),
+      });
+      const data = await res.json();
+      if (data.status === 'ok') {
+        if (data.config) syncDOMFromServerConfig(data.config);
+        alert('✅ Прайс-лист успешно восстановлен из резервной копии!');
+        loadAdminSnapshotsList();
+      } else {
+        alert(data.message || 'Ошибка отката');
+      }
+    }
+
   </script>
 </body>
 </html>

@@ -21,35 +21,24 @@ YANDEX_MAPS_URL = "https://yandex.ru/navi?text=56.047416,37.538633&si=vuyt53qwey
 ACTIVE_ORDERS = {}
 REGISTERED_SHEET_ORDERS = set()
 
+from storage_utils import resolve_data_file, read_json_safe, atomic_write_json
+
 ACTIVE_ORDERS_PATH = os.getenv(
     "ACTIVE_ORDERS_PATH",
-    os.path.join(os.getenv("MISHKA_DATA_DIR", "/app/data"), "active_orders.json"),
+    resolve_data_file("active_orders.json", os.path.dirname(os.path.abspath(__file__))),
 )
 
 
 def persist_active_orders():
-    try:
-        directory = os.path.dirname(ACTIVE_ORDERS_PATH)
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-        with open(ACTIVE_ORDERS_PATH, "w", encoding="utf-8") as f:
-            json.dump(ACTIVE_ORDERS, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"[ACTIVE_ORDERS SAVE] {e}")
+    atomic_write_json(ACTIVE_ORDERS_PATH, ACTIVE_ORDERS)
 
 
 def load_persistent_active_orders():
     global ACTIVE_ORDERS
-    if not os.path.isfile(ACTIVE_ORDERS_PATH):
-        return
-    try:
-        with open(ACTIVE_ORDERS_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict):
-            ACTIVE_ORDERS.update(data)
-            print(f"[ACTIVE_ORDERS] loaded {len(data)} orders from disk")
-    except Exception as e:
-        print(f"[ACTIVE_ORDERS LOAD] {e}")
+    data = read_json_safe(ACTIVE_ORDERS_PATH, None)
+    if isinstance(data, dict):
+        ACTIVE_ORDERS.update(data)
+        print(f"[ACTIVE_ORDERS] loaded {len(data)} orders from disk")
 
 
 def get_active_order(order_id: str):
@@ -64,18 +53,20 @@ load_persistent_active_orders()
 # ==============================================================================
 # ПРАЙС-ЛИСТ СКЛАДА «МИШКА» (СОГЛАСОВАННЫЙ ОТ 09.11.2026)
 # ==============================================================================
-from constants import PRICES, KESSON_MODELS
+from constants import PRICES, KESSON_MODELS, TANK_CATALOG as _CONST_TANK_CATALOG
 
 SERVICES_CATALOG = [{'code': 'work_kesson_std', 'cat': 'kesson', 'name': 'Монтаж кессона (обвязка, ПНР, выход под кабель и магистраль)', 'price': 23000.0, 'unit': 'усл.'}, {'code': 'work_kesson_weld', 'cat': 'kesson', 'name': 'Монтаж кессона со сваркой (обвязка, ПНР, кабель, магистраль)', 'price': 26000.0, 'unit': 'усл.'}, {'code': 'work_kesson_extra_outlet', 'cat': 'kesson', 'name': 'Дополнительный выход из кессона', 'price': 1500.0, 'unit': 'шт.'}, {'code': 'work_kesson_demount_mount', 'cat': 'kesson', 'name': 'Демонтаж и повторный монтаж кессона', 'price': 55000.0, 'unit': 'компл.'}, {'code': 'work_adapter_turnkey', 'cat': 'kesson', 'name': 'Монтаж скважинного адаптера «под ключ»', 'price': 17000.0, 'unit': 'усл.'}, {'code': 'work_well_turnkey', 'cat': 'kesson', 'name': 'Монтаж колодца «под ключ»', 'price': 17000.0, 'unit': 'усл.'}, {'code': 'work_summer_tap', 'cat': 'kesson', 'name': 'Монтаж узла летнего полива', 'price': 12000.0, 'unit': 'усл.'}, {'code': 'work_pump_change_50', 'cat': 'kesson', 'name': 'Замена скважинного насоса до 50 м (труба 32 мм)', 'price': 35000.0, 'unit': 'усл.'}, {'code': 'work_pump_change_100', 'cat': 'kesson', 'name': 'Замена скважинного насоса от 50 до 100 м (труба 32 мм)', 'price': 45000.0, 'unit': 'усл.'}, {'code': 'work_pump_demount', 'cat': 'kesson', 'name': 'Демонтаж скважинного насоса (отдельно)', 'price': 12000.0, 'unit': 'усл.'}, {'code': 'work_self_overflow_3', 'cat': 'kesson', 'name': 'Монтаж самоизливной скважины с кессоном (до 3 м³/ч)', 'price': 45000.0, 'unit': 'усл.'}, {'code': 'work_self_overflow_10', 'cat': 'kesson', 'name': 'Монтаж самоизливной скважины с кессоном (от 3 до 10 м³/ч)', 'price': 75000.0, 'unit': 'усл.'}, {'code': 'work_self_overflow_30', 'cat': 'kesson', 'name': 'Монтаж самоизливной скважины с кессоном (от 10 до 30 м³/ч)', 'price': 100000.0, 'unit': 'усл.'}, {'code': 'work_septic_mount', 'cat': 'septic', 'name': 'Монтаж септика от 3 до 6 (стандарт)', 'price': 15000.0, 'unit': 'усл.'}, {'code': 'work_pipe_110_lay', 'cat': 'septic', 'name': 'Укладка трубы 110 в траншею', 'price': 200.0, 'unit': 'м.п.'}, {'code': 'work_dig_septic', 'cat': 'septic', 'name': 'Копка котлована под септик (стандарт 1.2х2 м)', 'price': 10000.0, 'unit': 'усл.'}, {'code': 'work_dig_trench_50', 'cat': 'earth', 'name': 'Земляные работы (траншея глубиной до 50 см)', 'price': 650.0, 'unit': 'м.п.'}, {'code': 'work_dig_trench_100', 'cat': 'earth', 'name': 'Земляные работы (траншея глубиной до 100 см)', 'price': 800.0, 'unit': 'м.п.'}, {'code': 'work_dig_trench_150', 'cat': 'earth', 'name': 'Земляные работы (траншея глубиной до 150 см)', 'price': 1100.0, 'unit': 'м.п.'}, {'code': 'work_dig_trench_200', 'cat': 'earth', 'name': 'Земляные работы (траншея глубиной до 200 см)', 'price': 1600.0, 'unit': 'м.п.'}, {'code': 'work_dig_kesson_type2', 'cat': 'earth', 'name': 'Копка котлована под кессон Тип 2 (1.2 м)', 'price': 9000.0, 'unit': 'усл.'}, {'code': 'work_dig_kesson_type3', 'cat': 'earth', 'name': 'Копка котлована под кессон Тип 3 (1.2–2.0 м)', 'price': 12000.0, 'unit': 'усл.'}, {'code': 'work_dig_kesson_type4', 'cat': 'earth', 'name': 'Копка котлована под кессон Тип 4 (1.5–2.0 м)', 'price': 15000.0, 'unit': 'усл.'}, {'code': 'work_undermine_2m', 'cat': 'earth', 'name': 'Подкоп под фундаментом / препятствием (до 2 м)', 'price': 3000.0, 'unit': 'усл.'}, {'code': 'work_undermine_5m', 'cat': 'earth', 'name': 'Подкоп под фундаментом / препятствием (от 2 до 5 м)', 'price': 5000.0, 'unit': 'усл.'}, {'code': 'work_trench_under_stilts', 'cat': 'earth', 'name': 'Копка траншеи под домом на сваях (глубина до 1 м)', 'price': 2000.0, 'unit': 'м.п.'}, {'code': 'work_min_digger_shift', 'cat': 'earth', 'name': 'Минимальный выезд землекопа', 'price': 5000.0, 'unit': 'выход'}, {'code': 'work_formwork_mount', 'cat': 'earth', 'name': 'Монтаж опалубки в траншее / котловане', 'price': 10000.0, 'unit': 'усл.'}, {'code': 'work_jackhammer_rent', 'cat': 'earth', 'name': 'Аренда отбойного молотка (за 1 день)', 'price': 2000.0, 'unit': 'день'}, {'code': 'work_soil_move_20m', 'cat': 'earth', 'name': 'Перенос грунта по участку (до 20 м)', 'price': 2500.0, 'unit': 'м³'}, {'code': 'work_sand_move_20m', 'cat': 'earth', 'name': 'Перевозка песка по участку (до 20 м)', 'price': 1500.0, 'unit': 'м³'}, {'code': 'work_sand_move_50m', 'cat': 'earth', 'name': 'Перевозка песка по участку (от 20 до 50 м)', 'price': 2500.0, 'unit': 'м³'}, {'code': 'work_equip_carry_40m', 'cat': 'earth', 'name': 'Перенос оборудования по участку (от 20 до 40 м)', 'price': 2500.0, 'unit': 'усл.'}, {'code': 'work_storm_lay_50', 'cat': 'drainage', 'name': 'Монтаж ливнёвки (глубина до 50 см)', 'price': 750.0, 'unit': 'м.п.'}, {'code': 'work_drain_softrock_1m', 'cat': 'drainage', 'name': 'Монтаж дренажа «Софтрок» (глубина до 1 м)', 'price': 900.0, 'unit': 'м.п.'}, {'code': 'work_drain_storm_combo_1m', 'cat': 'drainage', 'name': 'Монтаж дренажа и ливнёвки в одной траншее (глубина до 1 м)', 'price': 1200.0, 'unit': 'м.п.'}, {'code': 'work_drain_classic_1m', 'cat': 'drainage', 'name': 'Монтаж классического дренажа в щебне (глубина до 1 м)', 'price': 850.0, 'unit': 'м.п.'}, {'code': 'work_drain_sand_rubble_move', 'cat': 'drainage', 'name': 'Перенос песка и щебня под дренаж (до 30 м)', 'price': 1000.0, 'unit': 'м³'}, {'code': 'work_boiler_mount', 'cat': 'plumbing', 'name': 'Монтаж водонагревателя (бойлера)', 'price': 3000.0, 'unit': 'шт.'}, {'code': 'work_boiler_bypass', 'cat': 'plumbing', 'name': 'Сборка байпаса водонагревателя', 'price': 1500.0, 'unit': 'шт.'}, {'code': 'work_water_point', 'cat': 'plumbing', 'name': 'Монтаж точки водоснабжения (ХВС / ГВС)', 'price': 750.0, 'unit': 'точка'}, {'code': 'work_pipe_water_lay', 'cat': 'plumbing', 'name': 'Укладка трубы водопровода внутри дома', 'price': 200.0, 'unit': 'м.п.'}, {'code': 'work_sewer_point_110', 'cat': 'plumbing', 'name': 'Монтаж точки канализации D=110 мм', 'price': 1500.0, 'unit': 'точка'}, {'code': 'work_sewer_point_50', 'cat': 'plumbing', 'name': 'Монтаж точки канализации D=50 мм', 'price': 1000.0, 'unit': 'точка'}, {'code': 'work_toilet_mount', 'cat': 'plumbing', 'name': 'Установка и подключение унитаза', 'price': 1500.0, 'unit': 'шт.'}, {'code': 'work_sink_mount', 'cat': 'plumbing', 'name': 'Установка и подключение раковины / мойки', 'price': 1500.0, 'unit': 'шт.'}, {'code': 'work_shower_cabin', 'cat': 'plumbing', 'name': 'Сборка душевой кабины (стандарт)', 'price': 7000.0, 'unit': 'шт.'}, {'code': 'work_wall_hole_50', 'cat': 'plumbing', 'name': 'Отверстие в стене диаметром до 50 мм', 'price': 2500.0, 'unit': 'шт.'}, {'code': 'work_wall_hole_110', 'cat': 'plumbing', 'name': 'Отверстие в стене диаметром 50–110 мм', 'price': 4000.0, 'unit': 'шт.'}, {'code': 'work_diamond_drilling', 'cat': 'plumbing', 'name': 'Алмазное бурение технологических отверстий', 'price': 15000.0, 'unit': 'усл.'}, {'code': 'work_diagnostic_visit', 'cat': 'plumbing', 'name': 'Выезд специалиста, осмотр и диагностика', 'price': 10000.0, 'unit': 'выезд'}]
 
-TANK_CATALOG = {
-    "tank_50": {"name": "Гидроаккумулятор 50VT BELAMOS", "price": PRICES["tank_50"]},
-    "tank_80": {"name": "Гидроаккумулятор 80VT BELAMOS", "price": PRICES["tank_80"]},
-    "tank_100": {"name": "Гидроаккумулятор 100VT BELAMOS", "price": PRICES["tank_100"]},
-    "tank_150": {"name": "Гидроаккумулятор 150VT BELAMOS", "price": PRICES["tank_150"]},
-    "tank_200": {"name": "Гидроаккумулятор 200VT BELAMOS", "price": PRICES["tank_200"]},
-    "tank_300": {"name": "Гидроаккумулятор 300VT BELAMOS", "price": PRICES["tank_300"]},
-}
+TANK_CATALOG = _CONST_TANK_CATALOG
+for _legacy_k, _legacy_name, _legacy_p in [
+    ("tank_50", "Гидроаккумулятор 50VT BELAMOS", PRICES.get("tank_50", 5421)),
+    ("tank_80", "Гидроаккумулятор 80VT BELAMOS", PRICES.get("tank_80", 7151)),
+    ("tank_100", "Гидроаккумулятор 100VT BELAMOS", PRICES.get("tank_100", 8749)),
+    ("tank_150", "Гидроаккумулятор 150VT BELAMOS", PRICES.get("tank_150", 13901)),
+    ("tank_200", "Гидроаккумулятор 200VT BELAMOS", PRICES.get("tank_200", 18201)),
+    ("tank_300", "Гидроаккумулятор 300VT BELAMOS", PRICES.get("tank_300", 26501)),
+]:
+    TANK_CATALOG.setdefault(_legacy_k, {"name": _legacy_name, "price": _legacy_p})
 
 ALL_CATALOG_ITEMS = [
     {"code": "kesson_m1_no_cuff", "name": "Кессон Мишка 1 без муфты (2000х1050) (Розн. 65 000 / Дилер 39 000 ₽)", "price": 39000.00, "retail_price": 65000.00, "unit": "шт.", "unit_key": "unit_pcs"},
@@ -515,17 +506,29 @@ def get_translated_unit(unit_str, lang):
     }
     return units_map.get(u, {}).get(lang, u)
 
-def apply_personal_modifier_to_items(items: list, modifier_pct: float) -> list:
-    """Пересчитывает цены позиций с учетом персональной скидки (<0) или наценки (>0)."""
-    if not modifier_pct:
+def _detect_item_discount_bucket(item: dict) -> str:
+    key = str(item.get("item_key") or item.get("code") or "").lower()
+    if item.get("is_work") or key.startswith("work_"):
+        return "works"
+    if key.startswith("kesson_"):
+        return "kesson"
+    if key.startswith("pump_"):
+        return "pump"
+    return "goods"
+
+
+def apply_personal_modifier_to_items(items: list, modifier_pct: float, cat_modifiers: dict = None) -> list:
+    """Пересчитывает цены позиций с учетом персональной скидки (<0) или наценки (>0) и категорийных правил."""
+    cat_modifiers = cat_modifiers if isinstance(cat_modifiers, dict) else {}
+    if not modifier_pct and not cat_modifiers:
         return items
-    factor = 1.0 + (float(modifier_pct) / 100.0)
-    if factor < 0:
-        factor = 0.0
     updated = []
     for it in items:
         it_copy = dict(it)
         if not it_copy.get("_modifier_applied"):
+            bucket = _detect_item_discount_bucket(it_copy)
+            eff_pct = float(cat_modifiers[bucket]) if (bucket in cat_modifiers and cat_modifiers[bucket] is not None) else float(modifier_pct or 0.0)
+            factor = max(0.0, 1.0 + (eff_pct / 100.0))
             base_p = float(it_copy.get("base_price", it_copy.get("price", 0.0)))
             it_copy["base_price"] = base_p
             it_copy["price"] = round(base_p * factor, 2)

@@ -1,25 +1,28 @@
 # -*- coding: utf-8 -*-
 """
 Модуль динамической конфигурации прайс-листа, каталога, базовых комплектов и описаний схем.
-Доступ к редактированию разрешен ТОЛЬКО главному администратору (OWNER_ADMIN_ID = 551209811).
 Поддерживает:
-1. Мгновенное обновление цен и позиций в памяти и локальном файле catalog_config.json.
-2. Облачное сохранение/восстановление через GOOGLE_SHEET_WEBHOOK (защита от сброса на Render).
-3. Автоматический бэкап файла catalog_config.json в личный чат Telegram главного администратора.
-4. Загрузку файла catalog_config.json обратно в бота (через админ-панель или отправкой документа в чат бота).
+1. Атомарное сохранение в постоянный каталог (/app/data / MISHKA_DATA_DIR) с миграцией старых файлов.
+2. Версионирование каталога (CATALOG_VERSION) для мгновенной синхронизации Mini App, iOS и Android.
+3. Персональные скидки/наценки по Telegram ID, Email или номеру телефона + по категориям товаров.
+4. Облачное сохранение/восстановление через GOOGLE_SHEET_WEBHOOK.
 """
 import os
 import json
 import threading
 import requests
 from constants import PRICES, KESSON_MODELS, TANK_CATALOG, PUMP_CATALOG
+from calc_module import ALL_CATALOG_ITEMS, SERVICES_CATALOG, ITEM_TRANSLATIONS
+from storage_utils import resolve_data_file, read_json_safe, atomic_write_json
 
 _BASE_TANK_REFERENCE_PRICES = {k: float(v.get("price", 0)) for k, v in TANK_CATALOG.items()}
-from calc_module import ALL_CATALOG_ITEMS, SERVICES_CATALOG, ITEM_TRANSLATIONS
 
 OWNER_ADMIN_ID = int(os.getenv("ADMIN_CHAT_ID", "551209811"))
-CONFIG_FILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "catalog_config.json")
+CONFIG_FILE_PATH = resolve_data_file("catalog_config.json", os.path.dirname(os.path.abspath(__file__)))
+USERS_DISCOUNTS_FILE_PATH = resolve_data_file("users_discounts.json", os.path.dirname(os.path.abspath(__file__)))
 GOOGLE_SHEET_WEBHOOK = os.getenv("GOOGLE_SHEET_WEBHOOK", "").strip()
+
+CATALOG_VERSION = 1
 
 DEFAULT_SCHEMES = {
     "kesson_ga": {
@@ -45,19 +48,26 @@ DEFAULT_SCHEMES = {
     }
 }
 
-# Пользовательские позиции, добавленные через админку в базовые комплекты (kesson_vfd, kesson_ga, adapter, all_well) или доп. склад
 CUSTOM_BUNDLE_ITEMS = []
 SCHEME_DESCRIPTIONS = json.loads(json.dumps(DEFAULT_SCHEMES))
-
-USERS_DISCOUNTS_FILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "users_discounts.json")
-# Словарь персональных условий: { "123456789": {"percent": -10.0, "note": "Постоянный монтажник"} }
-# percent < 0 -> скидка (например, -10.0 означает скидку 10%)
-# percent > 0 -> наценка (например, +5.0 означает наценку 5%)
 USERS_DISCOUNTS = {}
 
 
+def _normalize_discount_key(raw_key: str) -> str:
+    s = str(raw_key or "").strip()
+    if not s or s == "0":
+        return ""
+    if "@" in s:
+        return s.lower()
+    digits = "".join(ch for ch in s if ch.isdigit())
+    if len(digits) == 11 and digits.startswith("8") and len(s) >= 11 and not s.isdigit():
+        return "7" + digits[1:]
+    if len(digits) == 10 and (s.startswith("+") or s.startswith("(") or "-" in s or " " in s):
+        return "7" + digits
+    return s
+
+
 def _normalize_tank_price(key: str, price: float) -> float:
-    """Repairs tank prices corrupted by UI parse bug (e.g. 1908 → 190800)."""
     try:
         price = float(price)
     except (ValueError, TypeError):
@@ -70,80 +80,123 @@ def _normalize_tank_price(key: str, price: float) -> float:
     return price
 
 
-def get_user_modifier(user_id) -> float:
-    """Возвращает процент скидки (<0) или наценки (>0) для заданного Telegram ID."""
-    if not user_id:
+def get_user_discount_entry(user_id=None, *, email: str = "", phone: str = "") -> dict | None:
+    candidates = []
+    if user_id:
+        k1 = _normalize_discount_key(str(user_id))
+        if k1:
+            candidates.append(k1)
+        raw_u = str(user_id).strip()
+        if raw_u and raw_u not in candidates:
+            candidates.append(raw_u)
+    if email:
+        em = str(email).strip().lower()
+        if em:
+            candidates.append(em)
+    if phone:
+        digits = "".join(ch for ch in str(phone) if ch.isdigit())
+        if len(digits) == 11 and digits.startswith("8"):
+            digits = "7" + digits[1:]
+        elif len(digits) == 10:
+            digits = "7" + digits
+        if digits:
+            candidates.append(digits)
+
+    for c in candidates:
+        entry = USERS_DISCOUNTS.get(c)
+        if entry is not None:
+            if isinstance(entry, dict):
+                return entry
+            if isinstance(entry, (int, float)):
+                return {"identifier": c, "telegram_id": c, "percent": float(entry), "note": "", "cat_modifiers": {}}
+    return None
+
+
+def get_user_modifier(user_id=None, *, email: str = "", phone: str = "", category: str = "") -> float:
+    """Возвращает процент скидки (<0) или наценки (>0) для клиента (по TG ID, Email или телефону)."""
+    entry = get_user_discount_entry(user_id, email=email, phone=phone)
+    if not entry:
         return 0.0
-    key = str(user_id).strip()
-    entry = USERS_DISCOUNTS.get(key)
-    if isinstance(entry, dict):
-        try:
-            return float(entry.get("percent", 0.0))
-        except (ValueError, TypeError):
-            return 0.0
-    elif isinstance(entry, (int, float)):
-        return float(entry)
-    return 0.0
+    if category:
+        cat_mods = entry.get("cat_modifiers") or {}
+        if isinstance(cat_mods, dict) and category in cat_mods and cat_mods[category] is not None:
+            try:
+                return float(cat_mods[category])
+            except (ValueError, TypeError):
+                pass
+    try:
+        return float(entry.get("percent", 0.0))
+    except (ValueError, TypeError):
+        return 0.0
 
 
-def set_user_modifier(user_id, percent: float, note: str = ""):
-    """Устанавливает персональную скидку (<0) или наценку (>0) для Telegram ID."""
-    key = str(user_id).strip()
-    if not key or key == "0":
+def set_user_modifier(user_id, percent: float, note: str = "", cat_modifiers: dict = None):
+    key = _normalize_discount_key(str(user_id))
+    if not key:
         return
     pct = round(float(percent), 2)
-    if pct == 0.0 and not note:
+    clean_cats = {}
+    if isinstance(cat_modifiers, dict):
+        for ck, cv in cat_modifiers.items():
+            if cv is not None and str(cv).strip() != "":
+                try:
+                    clean_cats[str(ck).strip()] = round(float(cv), 2)
+                except (ValueError, TypeError):
+                    pass
+
+    if pct == 0.0 and not note and not clean_cats:
         USERS_DISCOUNTS.pop(key, None)
     else:
         USERS_DISCOUNTS[key] = {
+            "identifier": key,
             "telegram_id": key,
             "percent": pct,
-            "note": str(note or "").strip()
+            "note": str(note or "").strip(),
+            "cat_modifiers": clean_cats,
         }
     save_discounts_locally()
 
 
 def remove_user_modifier(user_id):
-    key = str(user_id).strip()
-    USERS_DISCOUNTS.pop(key, None)
+    raw = str(user_id or "").strip()
+    key = _normalize_discount_key(raw)
+    USERS_DISCOUNTS.pop(raw, None)
+    if key:
+        USERS_DISCOUNTS.pop(key, None)
     save_discounts_locally()
 
 
 def save_discounts_locally():
-    try:
-        with open(USERS_DISCOUNTS_FILE_PATH, "w", encoding="utf-8") as f:
-            json.dump(USERS_DISCOUNTS, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"[DISCOUNTS SAVE ERR] {e}")
+    atomic_write_json(USERS_DISCOUNTS_FILE_PATH, USERS_DISCOUNTS)
     return USERS_DISCOUNTS
 
 
 def load_discounts_locally():
-    if os.path.exists(USERS_DISCOUNTS_FILE_PATH):
-        try:
-            with open(USERS_DISCOUNTS_FILE_PATH, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, dict):
-                USERS_DISCOUNTS.clear()
-                for k, v in data.items():
-                    ks = str(k).strip()
-                    if isinstance(v, dict):
-                        USERS_DISCOUNTS[ks] = {
-                            "telegram_id": ks,
-                            "percent": float(v.get("percent", 0.0)),
-                            "note": str(v.get("note", ""))
-                        }
-                    else:
-                        USERS_DISCOUNTS[ks] = {
-                            "telegram_id": ks,
-                            "percent": float(v),
-                            "note": ""
-                        }
-        except Exception as e:
-            print(f"[DISCOUNTS LOAD ERR] {e}")
-    else:
+    data = read_json_safe(USERS_DISCOUNTS_FILE_PATH, None)
+    if isinstance(data, dict):
+        USERS_DISCOUNTS.clear()
+        for k, v in data.items():
+            ks = _normalize_discount_key(k)
+            if not ks:
+                continue
+            if isinstance(v, dict):
+                USERS_DISCOUNTS[ks] = {
+                    "identifier": str(v.get("identifier") or ks),
+                    "telegram_id": ks,
+                    "percent": float(v.get("percent", 0.0)),
+                    "note": str(v.get("note", "")),
+                    "cat_modifiers": v.get("cat_modifiers") if isinstance(v.get("cat_modifiers"), dict) else {},
+                }
+            else:
+                USERS_DISCOUNTS[ks] = {
+                    "identifier": ks,
+                    "telegram_id": ks,
+                    "percent": float(v),
+                    "note": "",
+                    "cat_modifiers": {},
+                }
+    elif not os.path.exists(USERS_DISCOUNTS_FILE_PATH):
         save_discounts_locally()
-
 
 
 def is_owner_admin(user_id, init_data: str = "") -> bool:
@@ -159,6 +212,7 @@ def is_owner_admin(user_id, init_data: str = "") -> bool:
 
 def get_full_config(include_all_discounts: bool = False) -> dict:
     res = {
+        "catalog_version": CATALOG_VERSION,
         "prices": PRICES,
         "kesson_models": KESSON_MODELS,
         "tank_catalog": TANK_CATALOG,
@@ -166,15 +220,15 @@ def get_full_config(include_all_discounts: bool = False) -> dict:
         "extra_catalog": ALL_CATALOG_ITEMS,
         "services_catalog": SERVICES_CATALOG,
         "custom_bundle_items": CUSTOM_BUNDLE_ITEMS,
-        "schemes": SCHEME_DESCRIPTIONS
+        "schemes": SCHEME_DESCRIPTIONS,
     }
     if include_all_discounts:
         res["users_discounts"] = USERS_DISCOUNTS
     return res
 
 
-def apply_config_dict(cfg: dict):
-    """Применяет словарь конфигурации ко всем таблицам в памяти Python."""
+def apply_config_dict(cfg: dict, prune_missing: bool = False):
+    global CATALOG_VERSION
     if not isinstance(cfg, dict):
         return
 
@@ -189,6 +243,8 @@ def apply_config_dict(cfg: dict):
                 pass
 
     if "kesson_models" in cfg and isinstance(cfg["kesson_models"], dict):
+        if prune_missing:
+            KESSON_MODELS.clear()
         for k, v in cfg["kesson_models"].items():
             if isinstance(v, dict) and "name" in v:
                 dp = float(v.get("dealer_price", v.get("price", 0)))
@@ -197,12 +253,14 @@ def apply_config_dict(cfg: dict):
                     "name": str(v["name"]),
                     "price": dp,
                     "dealer_price": dp,
-                    "retail_price": rp
+                    "retail_price": rp,
                 }
                 PRICES[k] = dp
                 ITEM_TRANSLATIONS.setdefault(k, {"ru": str(v["name"])})["ru"] = str(v["name"])
 
     if "tank_catalog" in cfg and isinstance(cfg["tank_catalog"], dict):
+        if prune_missing:
+            TANK_CATALOG.clear()
         for k, v in cfg["tank_catalog"].items():
             if isinstance(v, dict) and "name" in v:
                 p = _normalize_tank_price(k, float(v.get("price", 0)))
@@ -211,6 +269,10 @@ def apply_config_dict(cfg: dict):
                 ITEM_TRANSLATIONS.setdefault(k, {"ru": str(v["name"])})["ru"] = str(v["name"])
 
     if "pump_catalog" in cfg and isinstance(cfg["pump_catalog"], dict):
+        if prune_missing:
+            none_entry = PUMP_CATALOG.get("pump_none", {"name": "Без насоса (свой или приобретается отдельно)", "price": 0.0})
+            PUMP_CATALOG.clear()
+            PUMP_CATALOG["pump_none"] = none_entry
         for k, v in cfg["pump_catalog"].items():
             if isinstance(v, dict) and "name" in v:
                 p = float(v.get("price", 0))
@@ -230,7 +292,7 @@ def apply_config_dict(cfg: dict):
                     "price": p,
                     "retail_price": float(it.get("retail_price", p)),
                     "unit": u,
-                    "unit_key": "unit_m" if u in ["м", "м.п."] else "unit_pcs"
+                    "unit_key": "unit_m" if u in ["м", "м.п."] else "unit_pcs",
                 })
                 PRICES[str(it["code"])] = p
 
@@ -243,7 +305,7 @@ def apply_config_dict(cfg: dict):
                     "cat": str(w.get("cat", "kesson")),
                     "name": str(w["name"]),
                     "price": float(w.get("price", 0)),
-                    "unit": str(w.get("unit", "усл."))
+                    "unit": str(w.get("unit", "усл.")),
                 })
                 ITEM_TRANSLATIONS.setdefault(str(w["code"]), {"ru": str(w["name"])})["ru"] = str(w["name"])
 
@@ -255,11 +317,11 @@ def apply_config_dict(cfg: dict):
                 p = float(b.get("price", 0))
                 CUSTOM_BUNDLE_ITEMS.append({
                     "code": code,
-                    "target": str(b.get("target", "all_well")),  # kesson_vfd, kesson_ga, adapter, all_well
+                    "target": str(b.get("target", "all_well")),
                     "name": str(b["name"]),
                     "price": p,
                     "qty": float(b.get("qty", 1)),
-                    "unit": str(b.get("unit", "шт"))
+                    "unit": str(b.get("unit", "шт")),
                 })
                 PRICES[code] = p
 
@@ -273,74 +335,86 @@ def apply_config_dict(cfg: dict):
     if "users_discounts" in cfg and isinstance(cfg["users_discounts"], dict):
         USERS_DISCOUNTS.clear()
         for k, v in cfg["users_discounts"].items():
-            ks = str(k).strip()
-            if not ks or ks == "0":
+            ks = _normalize_discount_key(k)
+            if not ks:
                 continue
             if isinstance(v, dict):
                 pct = float(v.get("percent", 0.0))
                 note = str(v.get("note", ""))
+                cats = v.get("cat_modifiers") if isinstance(v.get("cat_modifiers"), dict) else {}
             else:
                 pct = float(v)
                 note = ""
-            if pct != 0.0 or note:
-                USERS_DISCOUNTS[ks] = {"telegram_id": ks, "percent": pct, "note": note}
+                cats = {}
+            if pct != 0.0 or note or cats:
+                USERS_DISCOUNTS[ks] = {
+                    "identifier": ks,
+                    "telegram_id": ks,
+                    "percent": pct,
+                    "note": note,
+                    "cat_modifiers": cats,
+                }
         save_discounts_locally()
+
+    CATALOG_VERSION += 1
 
 
 def save_config_locally():
     cfg = get_full_config(include_all_discounts=True)
     save_discounts_locally()
-    try:
-        with open(CONFIG_FILE_PATH, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"[ADMIN CONFIG SAVE ERR] {e}")
+    atomic_write_json(CONFIG_FILE_PATH, cfg)
     return cfg
 
 
 def sync_config_to_cloud(cfg: dict):
     if not GOOGLE_SHEET_WEBHOOK:
         return
+
     def _send():
         try:
             requests.post(
                 GOOGLE_SHEET_WEBHOOK,
                 json={"action": "save_bot_config", "config_json": json.dumps(cfg, ensure_ascii=False)},
-                timeout=12
+                timeout=12,
             )
         except Exception as e:
             print(f"[CLOUD CONFIG SYNC ERR] {e}")
+
     threading.Thread(target=_send, daemon=True).start()
+
+
+def force_pull_config_from_cloud() -> tuple[bool, str]:
+    if not GOOGLE_SHEET_WEBHOOK:
+        return False, "GOOGLE_SHEET_WEBHOOK не задан в переменных окружения сервера."
+    try:
+        resp = requests.post(GOOGLE_SHEET_WEBHOOK, json={"action": "get_bot_config"}, timeout=12)
+        if resp.status_code != 200:
+            return False, f"Google Webhook вернул код {resp.status_code}"
+        data = resp.json()
+        cloud_cfg = data.get("config") or data.get("config_json")
+        if isinstance(cloud_cfg, str):
+            cloud_cfg = json.loads(cloud_cfg)
+        if isinstance(cloud_cfg, dict) and "prices" in cloud_cfg:
+            apply_config_dict(cloud_cfg)
+            save_config_locally()
+            return True, "Конфигурация успешно загружена из Google Таблицы."
+        return False, "В ответе Google Таблицы не найдена сохранённая конфигурация."
+    except Exception as e:
+        return False, f"Ошибка связи с Google Таблицей: {e}"
 
 
 def load_config_on_startup():
     load_discounts_locally()
-    # 1. Сначала загружаем локальный файл catalog_config.json, если он есть
-    if os.path.exists(CONFIG_FILE_PATH):
-        try:
-            with open(CONFIG_FILE_PATH, "r", encoding="utf-8") as f:
-                local_cfg = json.load(f)
-            apply_config_dict(local_cfg)
-            print("[CONFIG] Локальный catalog_config.json успешно загружен.")
-        except Exception as e:
-            print(f"[CONFIG LOCAL LOAD ERR] {e}")
+    local_cfg = read_json_safe(CONFIG_FILE_PATH, None)
+    if isinstance(local_cfg, dict) and "prices" in local_cfg:
+        apply_config_dict(local_cfg)
+        print("[CONFIG] Локальный catalog_config.json успешно загружен.")
     else:
         save_config_locally()
 
-    # 2. Пробуем фоново проверить актуальный конфиг из облака (Google Sheets Webhook), если настроен
     if GOOGLE_SHEET_WEBHOOK:
         def _fetch_cloud():
-            try:
-                resp = requests.post(GOOGLE_SHEET_WEBHOOK, json={"action": "get_bot_config"}, timeout=10)
-                if resp.status_code == 200:
-                    data = resp.json()
-                    cloud_cfg = data.get("config") or data.get("config_json")
-                    if isinstance(cloud_cfg, str):
-                        cloud_cfg = json.loads(cloud_cfg)
-                    if isinstance(cloud_cfg, dict) and "prices" in cloud_cfg:
-                        apply_config_dict(cloud_cfg)
-                        save_config_locally()
-                        print("[CONFIG] Облачный конфиг успешно синхронизирован.")
-            except Exception:
-                pass
+            ok, msg = force_pull_config_from_cloud()
+            if ok:
+                print(f"[CONFIG] {msg}")
         threading.Thread(target=_fetch_cloud, daemon=True).start()

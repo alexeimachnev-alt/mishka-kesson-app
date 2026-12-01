@@ -3,19 +3,23 @@ FROM python:3.11-slim
 WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1 \
-    PORT=8080
+    PORT=8080 \
+    MISHKA_DATA_DIR=/app/data
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
+    fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app.py brevo_mail.py calc_module.py calc_well.py calc_extras.py delivery_module.py \
-    warehouse_items.py ios_push.py admin_config.py ios_auth_helpers.py repo_constants.py constants.py ./
+    warehouse_items.py ios_push.py admin_config.py ios_auth_helpers.py repo_constants.py constants.py \
+    storage_utils.py audit_store.py excel_catalog.py kp_pdf.py ./
 COPY templates/ ./templates/
-COPY app.html ./
+
+RUN mkdir -p /app/data
 
 EXPOSE 8080
 

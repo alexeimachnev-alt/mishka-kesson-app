@@ -42,8 +42,29 @@ from admin_config import (
     save_config_locally,
     save_discounts_locally,
     sync_config_to_cloud,
+    force_pull_config_from_cloud,
+    get_user_discount_entry,
     load_config_on_startup
 )
+from storage_utils import resolve_data_file, read_json_safe, atomic_write_json
+from audit_store import (
+    log_audit_event,
+    get_audit_log,
+    create_catalog_snapshot,
+    list_catalog_snapshots,
+    load_catalog_snapshot,
+    list_client_drafts,
+    save_client_draft,
+    delete_client_draft,
+)
+from excel_catalog import (
+    export_catalog_xlsx_bytes,
+    preview_excel_import,
+    commit_excel_import,
+    export_analytics_xlsx_bytes,
+    PENDING_EXCEL_IMPORTS,
+)
+from kp_pdf import generate_commercial_proposal_pdf
 
 def _env_flag(name: str) -> bool:
     return os.getenv(name, "0").strip().lower() in ("1", "true", "yes", "on")
@@ -114,9 +135,13 @@ def api_calculate():
         pass
     raw_items = get_items_for_order(data)
     uid = data.get("user_id") or data.get("chat_id") or 0
-    mod_pct = get_user_modifier(uid)
+    email = str(data.get("email") or "").strip().lower()
+    phone = str(data.get("phone") or "").strip()
+    disc_entry = get_user_discount_entry(uid, email=email, phone=phone)
+    mod_pct = float(disc_entry.get("percent", 0.0)) if disc_entry else 0.0
+    cat_mods = (disc_entry.get("cat_modifiers") or {}) if disc_entry else {}
     from calc_module import apply_personal_modifier_to_items
-    items = apply_personal_modifier_to_items(raw_items, mod_pct)
+    items = apply_personal_modifier_to_items(raw_items, mod_pct, cat_modifiers=cat_mods)
     total = sum(x["price"] * x["qty"] for x in items)
     try:
         from delivery_module import apply_delivery_to_order_items
@@ -205,14 +230,20 @@ def api_geocode_reverse():
 def api_get_config():
     """Возвращает актуальный каталог цен, позиций, персональную скидку/наценку пользователя и (для владельца) полный список скидок."""
     user_id = request.args.get("user_id", "")
+    email = request.args.get("email", "")
+    phone = request.args.get("phone", "")
     owner_flag = is_owner_admin(user_id)
     cfg = get_full_config(include_all_discounts=owner_flag)
-    personal_mod = get_user_modifier(user_id)
+    disc_entry = get_user_discount_entry(user_id, email=email, phone=phone)
+    personal_mod = float(disc_entry.get("percent", 0.0)) if disc_entry else 0.0
+    cat_mods = (disc_entry.get("cat_modifiers") or {}) if disc_entry else {}
     return jsonify({
         "status": "ok",
         "is_owner": owner_flag,
         "owner_id": OWNER_ADMIN_ID,
         "personal_modifier": personal_mod,
+        "cat_modifiers": cat_mods,
+        "catalog_version": cfg.get("catalog_version", 1),
         "config": cfg
     }), 200
 
@@ -229,16 +260,25 @@ def api_admin_user_discount():
             return jsonify({"status": "error", "message": "Доступ запрещён! Только для владельца / admin."}), 403
 
         action = data.get("action", "set")
-        target_tg_id = str(data.get("target_telegram_id", "")).strip()
-        if not target_tg_id or not target_tg_id.isdigit():
-            return jsonify({"status": "error", "message": "Укажите корректный цифровой Telegram ID клиента!"}), 400
+        target_tg_id = str(data.get("target_telegram_id") or data.get("identifier") or "").strip()
+        if not target_tg_id:
+            return jsonify({"status": "error", "message": "Укажите Telegram ID, Email или телефон клиента!"}), 400
 
         if action == "delete":
             remove_user_modifier(target_tg_id)
+            log_audit_event(str(admin_id), "discount_delete", target_tg_id, f"Удалены персональные условия для {target_tg_id}")
         else:
             percent = float(data.get("percent", 0.0))
             note = str(data.get("note", "")).strip()
-            set_user_modifier(target_tg_id, percent, note)
+            cat_modifiers = data.get("cat_modifiers") if isinstance(data.get("cat_modifiers"), dict) else {}
+            set_user_modifier(target_tg_id, percent, note, cat_modifiers=cat_modifiers)
+            log_audit_event(
+                str(admin_id),
+                "discount_set",
+                target_tg_id,
+                f"Установлена скидка/наценка {percent:+.1f}% для {target_tg_id} ({note})",
+                {"percent": percent, "cat_modifiers": cat_modifiers},
+            )
 
         saved_cfg = save_config_locally()
         sync_config_to_cloud(saved_cfg)
@@ -262,9 +302,11 @@ def api_admin_save_config():
             return jsonify({"status": "error", "message": "Доступ запрещён! Только для владельца / admin."}), 403
 
         new_cfg = data.get("config") or {}
+        create_catalog_snapshot(get_full_config(include_all_discounts=True), reason="Ручное сохранение из веб-админки", actor=str(user_id))
         apply_config_dict(new_cfg)
         saved_cfg = save_config_locally()
         sync_config_to_cloud(saved_cfg)
+        log_audit_event(str(user_id), "admin_save_config", "catalog", "Обновление конфигурации через веб-админку")
 
         # Отправляем резервную копию catalog_config.json лично владельцу в Telegram
         if data.get("send_backup", True):
@@ -290,12 +332,222 @@ def api_admin_save_config():
 
 
 
+
+# ==============================================================================
+# НОВЫЕ ЭНДПОИНТЫ: PDF-КП, ЧЕРНОВИКИ СМЕТ, EXCEL-ПРАЙС, АНАЛИТИКА И ОТКАТ ВЕРСИЙ
+# ==============================================================================
+from flask import send_file
+import io as _io
+
+
+def _check_admin_access(req_data: dict = None) -> tuple[bool, str]:
+    req_data = req_data or {}
+    actor = user_from_bearer(request, IOS_USERS_DB, builtin_staff_accounts_live())
+    if actor and can_edit_catalog(actor.get("role"), actor.get("id")):
+        return True, str(actor.get("email") or actor.get("id") or "admin")
+    uid = req_data.get("user_id") or request.args.get("user_id") or ""
+    init_data = req_data.get("init_data") or request.args.get("init_data") or ""
+    role = str(req_data.get("role") or request.args.get("role") or "").strip().lower()
+    if is_owner_admin(uid, init_data) or can_edit_catalog(role, uid):
+        return True, str(uid or OWNER_ADMIN_ID)
+    return False, ""
+
+
+@app.route("/api/quote/pdf", methods=["POST"])
+def api_generate_quote_pdf():
+    """Генерирует брендированное КП в PDF (с поддержкой наценки монтажника/дилера для конечного клиента)."""
+    try:
+        data = request.json or {}
+        items = data.get("items") or []
+        if not items:
+            raw_items = get_items_for_order(data)
+            uid = data.get("user_id") or 0
+            disc_entry = get_user_discount_entry(uid, email=data.get("email", ""), phone=data.get("phone", ""))
+            mod_pct = float(disc_entry.get("percent", 0.0)) if disc_entry else 0.0
+            from calc_module import apply_personal_modifier_to_items
+            items = apply_personal_modifier_to_items(raw_items, mod_pct)
+            try:
+                from delivery_module import ensure_delivery_pricing_in_data, apply_delivery_to_order_items
+                data2 = ensure_delivery_pricing_in_data(dict(data))
+                items, _ = apply_delivery_to_order_items(items, data2)
+            except Exception:
+                pass
+        if not items:
+            return jsonify({"status": "error", "message": "Смета пуста — выберите оборудование или работы"}), 400
+
+        payload = dict(data)
+        payload["items"] = items
+        pdf_bytes = generate_commercial_proposal_pdf(payload)
+        return send_file(
+            _io.BytesIO(pdf_bytes),
+            mimetype="application/pdf",
+            as_attachment=True,
+            download_name="KP_Mishka.pdf",
+        )
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@app.route("/api/drafts", methods=["GET", "POST"])
+def api_client_drafts():
+    """Облачные черновики смет клиентов и монтажников (синхронизируются между TG, iOS и Android)."""
+    try:
+        actor = user_from_bearer(request, IOS_USERS_DB, builtin_staff_accounts_live())
+        if request.method == "GET":
+            uid = (actor or {}).get("id") or request.args.get("user_id", "")
+            email = (actor or {}).get("email") or request.args.get("email", "")
+            phone = (actor or {}).get("phone") or request.args.get("phone", "")
+            drafts = list_client_drafts(user_id=str(uid), email=str(email), phone=str(phone))
+            return jsonify({"status": "ok", "drafts": drafts}), 200
+
+        data = request.json or {}
+        if actor:
+            data.setdefault("user_id", actor.get("id"))
+            data.setdefault("email", actor.get("email"))
+            data.setdefault("phone", actor.get("phone"))
+        saved = save_client_draft(data)
+        return jsonify({"status": "ok", "draft": saved}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@app.route("/api/drafts/<draft_id>", methods=["DELETE"])
+def api_delete_client_draft(draft_id):
+    try:
+        ok = delete_client_draft(draft_id)
+        return jsonify({"status": "ok" if ok else "not_found"}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@app.route("/api/admin/catalog/export.xlsx", methods=["GET"])
+def api_admin_export_excel():
+    ok, _ = _check_admin_access()
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    xlsx_bytes = export_catalog_xlsx_bytes()
+    return send_file(
+        _io.BytesIO(xlsx_bytes),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name="mishka_price_template.xlsx",
+    )
+
+
+@app.route("/api/admin/catalog/import/preview", methods=["POST"])
+def api_admin_import_excel_preview():
+    form_data = request.form.to_dict() if request.form else (request.json or {})
+    ok, _ = _check_admin_access(form_data)
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    f = request.files.get("file")
+    if not f:
+        return jsonify({"status": "error", "message": "Прикрепите .xlsx файл"}), 400
+    res = preview_excel_import(f.read(), filename=f.filename or "price.xlsx")
+    return jsonify(res), 200 if res.get("status") == "ok" else 400
+
+
+@app.route("/api/admin/catalog/import/commit", methods=["POST"])
+def api_admin_import_excel_commit():
+    data = request.json or {}
+    ok, actor_id = _check_admin_access(data)
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    token = str(data.get("preview_token") or "").strip()
+    res = commit_excel_import(token, actor=actor_id)
+    if res.get("status") != "ok":
+        return jsonify(res), 400
+    if TELEGRAM_ACTIVE:
+        def _send_bkp():
+            try:
+                with open(CONFIG_FILE_PATH, "rb") as doc_f:
+                    bot.send_document(
+                        OWNER_ADMIN_ID,
+                        doc_f,
+                        caption=f"📊 <b>Прайс обновлён из Excel</b>\n{res['summary']}\nСнимок для отката: <code>{res['snapshot']['snapshot_id']}</code>",
+                        parse_mode="HTML",
+                    )
+            except Exception as err:
+                print(f"[EXCEL BACKUP TG ERR] {err}")
+        threading.Thread(target=_send_bkp, daemon=True).start()
+    return jsonify(res), 200
+
+
+@app.route("/api/admin/catalog/snapshots", methods=["GET"])
+def api_admin_catalog_snapshots():
+    ok, _ = _check_admin_access()
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    return jsonify({"status": "ok", "snapshots": list_catalog_snapshots()}), 200
+
+
+@app.route("/api/admin/catalog/rollback", methods=["POST"])
+def api_admin_catalog_rollback():
+    data = request.json or {}
+    ok, actor_id = _check_admin_access(data)
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    snap_id = str(data.get("snapshot_id") or "").strip()
+    snap = load_catalog_snapshot(snap_id)
+    if not snap:
+        return jsonify({"status": "error", "message": "Снимок каталога не найден"}), 404
+    create_catalog_snapshot(get_full_config(include_all_discounts=True), reason=f"До отката на {snap_id}", actor=actor_id)
+    apply_config_dict(snap["config"], prune_missing=True)
+    saved_cfg = save_config_locally()
+    sync_config_to_cloud(saved_cfg)
+    log_audit_event(actor_id, "catalog_rollback", snap_id, f"Откат каталога на снимок {snap_id} ({snap.get('created_at', '')})")
+    return jsonify({"status": "ok", "config": saved_cfg, "restored_from": snap_id}), 200
+
+
+@app.route("/api/admin/catalog/sync_cloud", methods=["POST"])
+def api_admin_sync_cloud():
+    data = request.json or {}
+    ok, actor_id = _check_admin_access(data)
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    direction = str(data.get("direction") or "push").strip().lower()
+    if direction == "pull":
+        create_catalog_snapshot(get_full_config(include_all_discounts=True), reason="До загрузки из Google Sheets", actor=actor_id)
+        pulled, msg = force_pull_config_from_cloud()
+        if not pulled:
+            return jsonify({"status": "error", "message": msg}), 400
+        log_audit_event(actor_id, "cloud_pull", "google_sheets", msg)
+        return jsonify({"status": "ok", "message": msg, "config": get_full_config(include_all_discounts=True)}), 200
+    saved_cfg = save_config_locally()
+    sync_config_to_cloud(saved_cfg)
+    log_audit_event(actor_id, "cloud_push", "google_sheets", "Принудительная выгрузка конфигурации в Google Таблицу")
+    return jsonify({"status": "ok", "message": "Конфигурация отправлена в Google Таблицу"}), 200
+
+
+@app.route("/api/admin/analytics/export.xlsx", methods=["GET"])
+def api_admin_export_analytics():
+    ok, _ = _check_admin_access()
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    xlsx_bytes = export_analytics_xlsx_bytes(ACTIVE_ORDERS)
+    return send_file(
+        _io.BytesIO(xlsx_bytes),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name="mishka_analytics_report.xlsx",
+    )
+
+
+@app.route("/api/admin/audit_log", methods=["GET"])
+def api_admin_audit_log():
+    ok, _ = _check_admin_access()
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    limit = int(request.args.get("limit", 80))
+    return jsonify({"status": "ok", "entries": get_audit_log(limit=limit)}), 200
+
+
 # ==============================================================================
 # ЭНДПОИНТЫ ДЛЯ НАТИВНОГО iOS ПРИЛОЖЕНИЯ (РЕГИСТРАЦИЯ ПО EMAIL + АККАУНТЫ МЕНЕДЖЕРОВ)
 # ==============================================================================
 import json
 
-USERS_DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ios_users.json")
+USERS_DB_FILE = resolve_data_file("ios_users.json", os.path.dirname(os.path.abspath(__file__)))
 
 
 def normalize_phone_digits(p: str) -> str:
@@ -402,11 +654,7 @@ def load_ios_users():
 
 
 def save_ios_users():
-    try:
-        with open(USERS_DB_FILE, "w", encoding="utf-8") as f:
-            json.dump(IOS_USERS_DB, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        print(f"[IOS USERS SAVE ERR] {e}")
+    atomic_write_json(USERS_DB_FILE, IOS_USERS_DB)
 
 
 from ios_auth_helpers import (
@@ -1392,6 +1640,75 @@ def handle_callbacks(call):
             bot.answer_callback_query(call.id, f"Ошибка: {e}")
         return
 
+    if data == "admin_export_xlsx":
+        if not is_owner_admin(call.from_user.id):
+            bot.answer_callback_query(call.id, "Доступ запрещён")
+            return
+        try:
+            xlsx_bytes = export_catalog_xlsx_bytes()
+            bio = _io.BytesIO(xlsx_bytes)
+            bio.name = "mishka_price_template.xlsx"
+            bot.send_document(
+                call.message.chat.id,
+                bio,
+                caption="📊 <b>Актуальный прайс-шаблон Excel (.xlsx)</b>\nОтредактируйте цены или добавьте новые позиции и отправьте файл обратно в этот чат.",
+                parse_mode="HTML",
+            )
+            bot.answer_callback_query(call.id, "Excel-шаблон отправлен ✅")
+        except Exception as e:
+            bot.answer_callback_query(call.id, f"Ошибка: {e}")
+        return
+
+    if data == "admin_export_analytics":
+        if not is_owner_admin(call.from_user.id):
+            bot.answer_callback_query(call.id, "Доступ запрещён")
+            return
+        try:
+            xlsx_bytes = export_analytics_xlsx_bytes(ACTIVE_ORDERS)
+            bio = _io.BytesIO(xlsx_bytes)
+            bio.name = "mishka_analytics_report.xlsx"
+            bot.send_document(
+                call.message.chat.id,
+                bio,
+                caption="📈 <b>Управленческий отчёт по заказам и выручке (.xlsx)</b>",
+                parse_mode="HTML",
+            )
+            bot.answer_callback_query(call.id, "Отчёт отправлен ✅")
+        except Exception as e:
+            bot.answer_callback_query(call.id, f"Ошибка: {e}")
+        return
+
+    if data.startswith("xlcommit_"):
+        if not is_owner_admin(call.from_user.id):
+            bot.answer_callback_query(call.id, "Доступ запрещён")
+            return
+        token = data.split("_", 1)[1]
+        res = commit_excel_import(token, actor=f"tg:{call.from_user.id}")
+        if res.get("status") != "ok":
+            bot.answer_callback_query(call.id, res.get("message", "Ошибка"), show_alert=True)
+            return
+        bot.answer_callback_query(call.id, "Прайс применён ✅")
+        try:
+            bot.edit_message_reply_markup(call.message.chat.id, call.message.message_id, reply_markup=None)
+        except Exception:
+            pass
+        bot.send_message(
+            call.message.chat.id,
+            f"✅ <b>Изменения из Excel успешно применены!</b>\n{res['summary']}\n💾 Снимок для отката: <code>{res['snapshot']['snapshot_id']}</code>",
+            parse_mode="HTML",
+        )
+        return
+
+    if data.startswith("xlcancel_"):
+        token = data.split("_", 1)[1]
+        PENDING_EXCEL_IMPORTS.pop(token, None)
+        bot.answer_callback_query(call.id, "Импорт отменён")
+        try:
+            bot.edit_message_text("❌ Импорт Excel-прайса отменён администратором.", call.message.chat.id, call.message.message_id)
+        except Exception:
+            pass
+        return
+
     # 1. Чек-лист сборщика (нажал на товар -> загорелся зеленым 🟢)
     if data.startswith("chk_"):
         parts = data.split("_")
@@ -1828,13 +2145,15 @@ def handle_admin_cmd(message):
     kb = tele_types.InlineKeyboardMarkup(row_width=1)
     kb.add(
         tele_types.InlineKeyboardButton("👑 ОТКРЫТЬ АДМИН-ПАНЕЛЬ УПРАВЛЕНИЯ", web_app=tele_types.WebAppInfo(url=admin_app_url)),
-        tele_types.InlineKeyboardButton("📥 Выгрузить текущий catalog_config.json", callback_data="admin_export_cfg")
+        tele_types.InlineKeyboardButton("📊 Скачать прайс-шаблон Excel (.xlsx)", callback_data="admin_export_xlsx"),
+        tele_types.InlineKeyboardButton("📈 Выгрузить аналитику заказов (.xlsx)", callback_data="admin_export_analytics"),
+        tele_types.InlineKeyboardButton("📥 Скачать резервный JSON (catalog_config.json)", callback_data="admin_export_cfg")
     )
     bot.send_message(
         message.chat.id,
         "👑 <b>Панель управления ботом «МИШКА» (только для владельца)</b>\n\n"
-        "• Нажмите кнопку ниже, чтобы изменить цены, добавить товары в нужный раздел или отредактировать описания схем.\n"
-        "• Чтобы восстановить базу из резервной копии, просто перешлите файл <code>catalog_config.json</code> сюда в чат.",
+        "• <b>Excel-управление:</b> скачайте шаблон <code>.xlsx</code>, отредактируйте цены или добавьте позиции и отправьте файл обратно сюда — бот покажет сводку изменений перед применением.\n"
+        "• <b>Восстановление:</b> отправьте файл <code>catalog_config.json</code> сюда в чат для полного восстановления.",
         parse_mode="HTML",
         reply_markup=kb
     )
@@ -1845,16 +2164,60 @@ def handle_admin_document_restore(message):
     if not is_owner_admin(message.from_user.id):
         return
     doc = message.document
-    if not doc or not doc.file_name.endswith(".json"):
+    if not doc or not doc.file_name:
+        return
+    fname = doc.file_name.lower()
+    if fname.endswith(".xlsx"):
+        try:
+            file_info = bot.get_file(doc.file_id)
+            downloaded = bot.download_file(file_info.file_path)
+            res = preview_excel_import(downloaded, filename=doc.file_name)
+            if res.get("status") != "ok":
+                errs = "\n".join(f"• {e}" for e in res.get("errors", []))
+                bot.reply_to(message, f"⚠️ <b>{res.get('message', 'Ошибка проверки Excel')}</b>\n{errs}", parse_mode="HTML")
+                return
+            st = res["stats"]
+            token = res["preview_token"]
+            lines = [
+                f"📊 <b>Предпросмотр импорта: {doc.file_name}</b>",
+                f"• Обновлено цен: <b>{st['updated_prices']}</b>",
+                f"• Изменено названий: <b>{st['updated_names']}</b>",
+                f"• Добавлено позиций: <b>{st['added']}</b>",
+                f"• Удалено позиций: <b>{st['deleted']}</b>",
+            ]
+            if res.get("warnings"):
+                lines.append("\n⚠️ <b>Предупреждения (проверьте скачки цен):</b>")
+                for w in res["warnings"][:8]:
+                    lines.append(f"• {w}")
+            if res.get("changes_preview"):
+                lines.append("\n📝 <b>Примеры изменений:</b>")
+                for ch in res["changes_preview"][:8]:
+                    if ch["action"] == "Цена":
+                        lines.append(f"• [{ch['sheet']}] {ch['name'][:32]}: {ch['old_price']:,.0f} → <b>{ch['new_price']:,.0f} ₽</b>")
+                    else:
+                        lines.append(f"• [{ch['sheet']}] {ch['action']}: {ch['name'][:36]}")
+            kb = tele_types.InlineKeyboardMarkup(row_width=2)
+            kb.add(
+                tele_types.InlineKeyboardButton("✅ Применить прайс", callback_data=f"xlcommit_{token}"),
+                tele_types.InlineKeyboardButton("❌ Отмена", callback_data=f"xlcancel_{token}"),
+            )
+            bot.reply_to(message, "\n".join(lines), parse_mode="HTML", reply_markup=kb)
+        except Exception as e:
+            bot.reply_to(message, f"⚠️ Ошибка обработки Excel-файла: {e}")
+        return
+
+    if not fname.endswith(".json"):
         return
     try:
         file_info = bot.get_file(doc.file_id)
         downloaded = bot.download_file(file_info.file_path)
         import json
         restored_cfg = json.loads(downloaded.decode("utf-8"))
-        apply_config_dict(restored_cfg)
+        create_catalog_snapshot(get_full_config(include_all_discounts=True), reason="До восстановления JSON в ТГ", actor=f"tg:{message.from_user.id}")
+        apply_config_dict(restored_cfg, prune_missing=True)
         saved_cfg = save_config_locally()
         sync_config_to_cloud(saved_cfg)
+        log_audit_event(f"tg:{message.from_user.id}", "json_restore", "catalog", f"Восстановление из {doc.file_name}")
         bot.reply_to(message, "✅ <b>Конфигурация и прайс-лист успешно восстановлены из файла!</b> Все цены, товары и описания обновлены.", parse_mode="HTML")
     except Exception as e:
         bot.reply_to(message, f"⚠️ Ошибка чтения JSON-файла: {e}")

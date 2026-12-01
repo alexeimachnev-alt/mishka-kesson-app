@@ -32,17 +32,32 @@ OSRM_MIRROR_URL = os.getenv(
 DELIVERY_ITEM_KEY = "delivery_truck_fee"
 
 
+def _get_live_delivery_rates() -> tuple[float, float]:
+    base_rub = DELIVERY_BASE_RUB
+    per_km = DELIVERY_PER_KM_RUB
+    try:
+        from constants import PRICES
+        if "delivery_base_rub" in PRICES:
+            base_rub = float(PRICES["delivery_base_rub"])
+        if "delivery_per_km_rub" in PRICES:
+            per_km = float(PRICES["delivery_per_km_rub"])
+    except Exception:
+        pass
+    return base_rub, per_km
+
+
 def delivery_price_from_road_km(road_km: float) -> dict:
     """подача + ceil(distance_km) × ₽/км; при 0 км — только подача."""
+    base_rub, per_km = _get_live_delivery_rates()
     raw = max(0.0, float(road_km))
     billed_km = int(math.ceil(raw)) if raw > 0 else 0
-    variable = billed_km * DELIVERY_PER_KM_RUB
-    total = int(DELIVERY_BASE_RUB + variable)
+    variable = billed_km * per_km
+    total = int(base_rub + variable)
     return {
         "distance_km_raw": round(raw, 2),
         "distance_km_billed": billed_km,
-        "base_rub": int(DELIVERY_BASE_RUB),
-        "per_km_rub": int(DELIVERY_PER_KM_RUB),
+        "base_rub": int(base_rub),
+        "per_km_rub": int(per_km),
         "variable_rub": int(variable),
         "delivery_price": total,
     }
