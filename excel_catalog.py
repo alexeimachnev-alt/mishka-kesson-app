@@ -1,12 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Управление прайс-листом, каталогом и выгрузка управленческой аналитики в Excel (.xlsx).
-Поддерживает:
-- Экспорт актуального каталога в многостраничный .xlsx с выпадающими списками и защитой структуры.
-- Предварительный анализ загруженного .xlsx (Dry-Run): проверка ошибок, ценовых аномалий (±30%),
-  подсчёт изменённых цен, добавленных и удалённых позиций.
-- Безопасное применение изменений с созданием снимка для отката и записью в аудит-лог.
-- Выгрузку аналитики заказов и выручки в Excel (.xlsx) с диаграммой.
+Управление прайс-листом, складскими остатками и выгрузка аналитики в Excel (.xlsx).
 """
 import datetime
 import io
@@ -27,6 +21,7 @@ from admin_config import (
     USERS_DISCOUNTS,
 )
 from audit_store import create_catalog_snapshot, log_audit_event
+from stock_service import get_public_stock_map, set_stock_levels, bootstrap_stock_from_catalog, list_stock_items
 
 PENDING_EXCEL_IMPORTS = {}
 PENDING_TTL_SECONDS = 1800
@@ -126,8 +121,9 @@ def _add_dropdown(ws, formula_list: str, col_letter: str, max_row: int = 500):
 
 
 def export_catalog_xlsx_bytes() -> bytes:
-    """Генерирует актуальный .xlsx шаблон прайс-листа ПК «МИШКА»."""
     cfg = get_full_config(include_all_discounts=False)
+    bootstrap_stock_from_catalog(cfg)
+    stock_map = get_public_stock_map()
     wb = openpyxl.Workbook()
 
     ws_k = wb.active
@@ -138,12 +134,29 @@ def export_catalog_xlsx_bytes() -> bytes:
             continue
         dp = float(item.get("dealer_price", item.get("price", 0)))
         rp = float(item.get("retail_price", round(dp / 0.6, 2) if dp else 0))
-        k_rows.append([code, item.get("name", ""), dp, rp, "НЕТ"])
+        st = stock_map.get(code, {})
+        k_rows.append([
+            code,
+            item.get("name", ""),
+            dp,
+            rp,
+            "НЕТ",
+            float(st.get("stock_qty", 0)),
+            float(st.get("min_stock", 0)),
+        ])
     _style_sheet_table(
         ws_k,
-        ["code (артикул)", "name (название)", "dealer_price (Дилер ₽)", "retail_price (Розница ₽)", "delete_flag (Удалить: ДА/НЕТ)"],
+        [
+            "code (артикул)",
+            "name (название)",
+            "dealer_price (Дилер ₽)",
+            "retail_price (Розница ₽)",
+            "delete_flag (Удалить: ДА/НЕТ)",
+            "stock_qty (Остаток на складе)",
+            "min_stock (Несниж. минимум)",
+        ],
         k_rows,
-        [26, 48, 22, 22, 22],
+        [26, 46, 20, 20, 20, 20, 20],
         currency_cols=[3, 4],
     )
     _add_dropdown(ws_k, "НЕТ,ДА", "E")
@@ -153,12 +166,27 @@ def export_catalog_xlsx_bytes() -> bytes:
     for code, item in cfg.get("pump_catalog", {}).items():
         if code in ("pump_none", "pump_belamos_tf3_80"):
             continue
-        p_rows.append([code, item.get("name", ""), float(item.get("price", 0)), "НЕТ"])
+        st = stock_map.get(code, {})
+        p_rows.append([
+            code,
+            item.get("name", ""),
+            float(item.get("price", 0)),
+            "НЕТ",
+            float(st.get("stock_qty", 0)),
+            float(st.get("min_stock", 0)),
+        ])
     _style_sheet_table(
         ws_p,
-        ["code (артикул)", "name (наименование и характеристики)", "price (Цена ₽)", "delete_flag (Удалить: ДА/НЕТ)"],
+        [
+            "code (артикул)",
+            "name (наименование и характеристики)",
+            "price (Цена ₽)",
+            "delete_flag (Удалить: ДА/НЕТ)",
+            "stock_qty (Остаток на складе)",
+            "min_stock (Несниж. минимум)",
+        ],
         p_rows,
-        [28, 68, 18, 22],
+        [28, 64, 18, 20, 20, 20],
         currency_cols=[3],
     )
     _add_dropdown(ws_p, "НЕТ,ДА", "D")
@@ -166,12 +194,27 @@ def export_catalog_xlsx_bytes() -> bytes:
     ws_t = wb.create_sheet("Гидробаки")
     t_rows = []
     for code, item in cfg.get("tank_catalog", {}).items():
-        t_rows.append([code, item.get("name", ""), float(item.get("price", 0)), "НЕТ"])
+        st = stock_map.get(code, {})
+        t_rows.append([
+            code,
+            item.get("name", ""),
+            float(item.get("price", 0)),
+            "НЕТ",
+            float(st.get("stock_qty", 0)),
+            float(st.get("min_stock", 0)),
+        ])
     _style_sheet_table(
         ws_t,
-        ["code (артикул)", "name (наименование)", "price (Цена ₽)", "delete_flag (Удалить: ДА/НЕТ)"],
+        [
+            "code (артикул)",
+            "name (наименование)",
+            "price (Цена ₽)",
+            "delete_flag (Удалить: ДА/НЕТ)",
+            "stock_qty (Остаток на складе)",
+            "min_stock (Несниж. минимум)",
+        ],
         t_rows,
-        [24, 52, 18, 22],
+        [24, 48, 18, 20, 20, 20],
         currency_cols=[3],
     )
     _add_dropdown(ws_t, "НЕТ,ДА", "D")
@@ -179,21 +222,34 @@ def export_catalog_xlsx_bytes() -> bytes:
     ws_e = wb.create_sheet("Комплектующие_и_Кабель")
     e_rows = []
     for item in cfg.get("extra_catalog", []):
+        code = item.get("code", "")
         p = float(item.get("price", 0))
         rp = float(item.get("retail_price", p))
+        st = stock_map.get(code, {})
         e_rows.append([
-            item.get("code", ""),
+            code,
             item.get("name", ""),
             p,
             rp,
             item.get("unit", "шт."),
             "НЕТ",
+            float(st.get("stock_qty", 0)),
+            float(st.get("min_stock", 0)),
         ])
     _style_sheet_table(
         ws_e,
-        ["code (артикул)", "name (наименование)", "price (Дилер/База ₽)", "retail_price (Розница ₽)", "unit (ед.)", "delete_flag (Удалить: ДА/НЕТ)"],
+        [
+            "code (артикул)",
+            "name (наименование)",
+            "price (Дилер/База ₽)",
+            "retail_price (Розница ₽)",
+            "unit (ед.)",
+            "delete_flag (Удалить: ДА/НЕТ)",
+            "stock_qty (Остаток на складе)",
+            "min_stock (Несниж. минимум)",
+        ],
         e_rows,
-        [26, 56, 20, 20, 12, 22],
+        [26, 52, 20, 20, 12, 20, 20, 20],
         currency_cols=[3, 4],
     )
     _add_dropdown(ws_e, "шт.,м,компл.,рул.", "E")
@@ -263,14 +319,14 @@ def export_catalog_xlsx_bytes() -> bytes:
     )
 
     ws_info = wb.create_sheet("Инструкция")
-    ws_info.append(["Памятка по обновлению прайс-листа ПК «МИШКА» через Excel"])
+    ws_info.append(["Памятка по обновлению прайс-листа и остатков склада ПК «МИШКА»"])
     ws_info["A1"].font = TITLE_FONT
     notes = [
         "1. Не переименовывайте названия листов (Кессоны, Насосы, Гидробаки, Комплектующие_и_Кабель, Монтажные_работы, Доп_в_комплекты, Справочник_PRICES).",
-        "2. Чтобы изменить цену или название — просто отредактируйте нужную ячейку. Код (столбец A) для существующих товаров не меняйте.",
+        "2. Чтобы изменить цену, название или остаток на складе (stock_qty / min_stock) — отредактируйте нужную ячейку.",
         "3. Чтобы добавить новый товар или работу — добавьте строку снизу. Столбец code можно оставить пустым — артикул сгенерируется автоматически.",
         "4. Чтобы убрать позицию из каталога — выберите 'ДА' в столбце delete_flag.",
-        "5. В листе Справочник_PRICES можно менять цены метра трубы ПНД, кабеля ПВС, троса, греющего кабеля и тариф доставки (delivery_base_rub / delivery_per_km_rub).",
+        "5. Колонка min_stock задаёт порог неснижаемого остатка: при снижении свободного остатка до этого числа бот отправит уведомление владельцу и на склад.",
         "6. Отправьте заполненный файл боту в Telegram или загрузите в админ-панель Mini App — система покажет сводку изменений перед применением.",
     ]
     for idx, line in enumerate(notes, start=3):
@@ -320,11 +376,12 @@ def preview_excel_import(file_bytes: bytes, filename: str = "price.xlsx") -> dic
         "services_catalog": [],
         "custom_bundle_items": [],
     }
+    stock_updates = []
 
     errors = []
     warnings = []
     changes_preview = []
-    stats = {"updated_prices": 0, "updated_names": 0, "added": 0, "deleted": 0}
+    stats = {"updated_prices": 0, "updated_names": 0, "updated_stock": 0, "added": 0, "deleted": 0}
 
     def _check_price_anomaly(sheet_name: str, code: str, name: str, old_p: float, new_p: float):
         if old_p > 0 and new_p == 0:
@@ -369,6 +426,12 @@ def preview_excel_import(file_bytes: bytes, filename: str = "price.xlsx") -> dic
 
             new_cfg["kesson_models"][code] = {"name": name, "price": dp, "dealer_price": dp, "retail_price": rp}
             new_cfg["prices"][code] = dp
+            if len(row) > 5 and row[5] is not None and str(row[5]).strip() != "":
+                sq = max(0.0, _parse_float(row[5], 0.0))
+                ms = max(0.0, _parse_float(row[6], 0.0)) if (len(row) > 6 and row[6] is not None) else None
+                stock_updates.append({"sku": code, "name": name, "category": "caisson", "stock_qty": sq, "min_stock": ms})
+                stats["updated_stock"] += 1
+
             if code not in old_map:
                 stats["added"] += 1
                 changes_preview.append({"sheet": "Кессоны", "code": code, "name": name, "action": "Добавлено", "old_price": 0, "new_price": dp})
@@ -417,6 +480,12 @@ def preview_excel_import(file_bytes: bytes, filename: str = "price.xlsx") -> dic
                 continue
             new_cfg["pump_catalog"][code] = {"name": name, "price": p}
             new_cfg["prices"][code] = p
+            if len(row) > 4 and row[4] is not None and str(row[4]).strip() != "":
+                sq = max(0.0, _parse_float(row[4], 0.0))
+                ms = max(0.0, _parse_float(row[5], 0.0)) if (len(row) > 5 and row[5] is not None) else None
+                stock_updates.append({"sku": code, "name": name, "category": "pump", "stock_qty": sq, "min_stock": ms})
+                stats["updated_stock"] += 1
+
             if code not in old_map:
                 stats["added"] += 1
                 changes_preview.append({"sheet": "Насосы", "code": code, "name": name, "action": "Добавлено", "old_price": 0, "new_price": p})
@@ -463,6 +532,12 @@ def preview_excel_import(file_bytes: bytes, filename: str = "price.xlsx") -> dic
                 continue
             new_cfg["tank_catalog"][code] = {"name": name, "price": p}
             new_cfg["prices"][code] = p
+            if len(row) > 4 and row[4] is not None and str(row[4]).strip() != "":
+                sq = max(0.0, _parse_float(row[4], 0.0))
+                ms = max(0.0, _parse_float(row[5], 0.0)) if (len(row) > 5 and row[5] is not None) else None
+                stock_updates.append({"sku": code, "name": name, "category": "tank", "stock_qty": sq, "min_stock": ms})
+                stats["updated_stock"] += 1
+
             if code not in old_map:
                 stats["added"] += 1
                 changes_preview.append({"sheet": "Гидробаки", "code": code, "name": name, "action": "Добавлено", "old_price": 0, "new_price": p})
@@ -518,6 +593,12 @@ def preview_excel_import(file_bytes: bytes, filename: str = "price.xlsx") -> dic
                 "unit_key": "unit_m" if unit in ("м", "м.п.") else "unit_pcs",
             })
             new_cfg["prices"][code] = p
+            if len(row) > 6 and row[6] is not None and str(row[6]).strip() != "":
+                sq = max(0.0, _parse_float(row[6], 0.0))
+                ms = max(0.0, _parse_float(row[7], 0.0)) if (len(row) > 7 and row[7] is not None) else None
+                stock_updates.append({"sku": code, "name": name, "category": "accessories", "stock_qty": sq, "min_stock": ms})
+                stats["updated_stock"] += 1
+
             if code not in old_map:
                 stats["added"] += 1
                 changes_preview.append({"sheet": "Комплектующие", "code": code, "name": name, "action": "Добавлено", "old_price": 0, "new_price": p})
@@ -656,6 +737,7 @@ def preview_excel_import(file_bytes: bytes, filename: str = "price.xlsx") -> dic
         "created_ts": time.time(),
         "filename": filename,
         "new_cfg": new_cfg,
+        "stock_updates": stock_updates,
         "stats": stats,
         "warnings": warnings,
         "changes_preview": changes_preview[:40],
@@ -681,12 +763,21 @@ def commit_excel_import(preview_token: str, actor: str = "admin") -> dict:
 
     apply_config_dict(entry["new_cfg"], prune_missing=True)
     saved_cfg = save_config_locally()
+    bootstrap_stock_from_catalog(saved_cfg)
+    for su in entry.get("stock_updates") or []:
+        set_stock_levels(
+            su["sku"],
+            name=su.get("name", ""),
+            category=su.get("category", "accessories"),
+            stock_qty=su.get("stock_qty"),
+            min_stock=su.get("min_stock"),
+        )
     sync_config_to_cloud(saved_cfg)
 
     st = entry["stats"]
     summary = (
         f"Импорт Excel ({entry['filename']}): обновлено цен {st['updated_prices']}, "
-        f"добавлено {st['added']}, удалено {st['deleted']}"
+        f"добавлено {st['added']}, удалено {st['deleted']}, остатков {st.get('updated_stock', 0)}"
     )
     log_audit_event(actor=actor, action="excel_price_import", entity_id=snap["snapshot_id"], summary=summary, details=st)
     return {
@@ -802,6 +893,26 @@ def export_analytics_xlsx_bytes(orders_map: dict) -> bytes:
         top_rows,
         [56, 10, 20, 22, 24],
         currency_cols=[5],
+    )
+
+    ws_st = wb.create_sheet("Остатки_склада")
+    st_rows = []
+    for s in list_stock_items():
+        st_rows.append([
+            s.get("sku", ""),
+            s.get("category", ""),
+            s.get("name", ""),
+            float(s.get("stock_qty", 0)),
+            float(s.get("reserved_qty", 0)),
+            float(s.get("available_qty", 0)),
+            float(s.get("min_stock", 0)),
+            "НИЗКИЙ ОСТАТОК" if s.get("is_low") else "ОК",
+        ])
+    _style_sheet_table(
+        ws_st,
+        ["Артикул", "Категория", "Наименование", "Физический остаток", "В резерве", "Доступно", "Минимум", "Статус"],
+        st_rows,
+        [24, 16, 48, 18, 14, 14, 14, 18],
     )
 
     ws_disc = wb.create_sheet("Клиенты_и_скидки")

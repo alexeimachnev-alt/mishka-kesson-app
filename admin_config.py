@@ -14,6 +14,7 @@ import requests
 from constants import PRICES, KESSON_MODELS, TANK_CATALOG, PUMP_CATALOG
 from calc_module import ALL_CATALOG_ITEMS, SERVICES_CATALOG, ITEM_TRANSLATIONS
 from storage_utils import resolve_data_file, read_json_safe, atomic_write_json
+from db_layer import db_load_all_discounts, db_save_all_discounts
 
 _BASE_TANK_REFERENCE_PRICES = {k: float(v.get("price", 0)) for k, v in TANK_CATALOG.items()}
 
@@ -82,25 +83,36 @@ def _normalize_tank_price(key: str, price: float) -> float:
 
 def get_user_discount_entry(user_id=None, *, email: str = "", phone: str = "") -> dict | None:
     candidates = []
-    if user_id:
-        k1 = _normalize_discount_key(str(user_id))
-        if k1:
-            candidates.append(k1)
-        raw_u = str(user_id).strip()
-        if raw_u and raw_u not in candidates:
-            candidates.append(raw_u)
-    if email:
-        em = str(email).strip().lower()
-        if em:
-            candidates.append(em)
-    if phone:
-        digits = "".join(ch for ch in str(phone) if ch.isdigit())
-        if len(digits) == 11 and digits.startswith("8"):
-            digits = "7" + digits[1:]
-        elif len(digits) == 10:
-            digits = "7" + digits
-        if digits:
-            candidates.append(digits)
+    try:
+        from account_linking import expand_linked_identities
+        linked = expand_linked_identities(user_id=str(user_id or ""), email=email, phone=phone)
+        for uid_item in linked.get("user_ids", []):
+            k1 = _normalize_discount_key(uid_item)
+            if k1 and k1 not in candidates:
+                candidates.append(k1)
+        for em_item in linked.get("emails", []):
+            if em_item and em_item not in candidates:
+                candidates.append(em_item)
+        for ph_item in linked.get("phones", []):
+            if ph_item and ph_item not in candidates:
+                candidates.append(ph_item)
+    except Exception:
+        if user_id:
+            k1 = _normalize_discount_key(str(user_id))
+            if k1:
+                candidates.append(k1)
+        if email:
+            em = str(email).strip().lower()
+            if em:
+                candidates.append(em)
+        if phone:
+            digits = "".join(ch for ch in str(phone) if ch.isdigit())
+            if len(digits) == 11 and digits.startswith("8"):
+                digits = "7" + digits[1:]
+            elif len(digits) == 10:
+                digits = "7" + digits
+            if digits:
+                candidates.append(digits)
 
     for c in candidates:
         entry = USERS_DISCOUNTS.get(c)
@@ -167,11 +179,23 @@ def remove_user_modifier(user_id):
 
 
 def save_discounts_locally():
+    try:
+        db_save_all_discounts(USERS_DISCOUNTS)
+    except Exception as e:
+        print(f"[DB DISCOUNTS SAVE ERR] {e}")
     atomic_write_json(USERS_DISCOUNTS_FILE_PATH, USERS_DISCOUNTS)
     return USERS_DISCOUNTS
 
 
 def load_discounts_locally():
+    try:
+        db_data = db_load_all_discounts()
+        if isinstance(db_data, dict) and db_data:
+            USERS_DISCOUNTS.clear()
+            USERS_DISCOUNTS.update(db_data)
+            return
+    except Exception as e:
+        print(f"[DB DISCOUNTS LOAD ERR] {e}")
     data = read_json_safe(USERS_DISCOUNTS_FILE_PATH, None)
     if isinstance(data, dict):
         USERS_DISCOUNTS.clear()
@@ -411,6 +435,12 @@ def load_config_on_startup():
         print("[CONFIG] Локальный catalog_config.json успешно загружен.")
     else:
         save_config_locally()
+
+    try:
+        from stock_service import bootstrap_stock_from_catalog
+        bootstrap_stock_from_catalog(get_full_config(include_all_discounts=False))
+    except Exception as e:
+        print(f"[STOCK BOOTSTRAP WARN] {e}")
 
     if GOOGLE_SHEET_WEBHOOK:
         def _fetch_cloud():

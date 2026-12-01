@@ -22,6 +22,7 @@ ACTIVE_ORDERS = {}
 REGISTERED_SHEET_ORDERS = set()
 
 from storage_utils import resolve_data_file, read_json_safe, atomic_write_json
+from db_layer import db_load_all_orders, db_save_all_orders
 
 ACTIVE_ORDERS_PATH = os.getenv(
     "ACTIVE_ORDERS_PATH",
@@ -30,11 +31,23 @@ ACTIVE_ORDERS_PATH = os.getenv(
 
 
 def persist_active_orders():
+    try:
+        db_save_all_orders(ACTIVE_ORDERS)
+    except Exception as e:
+        print(f"[DB ORDERS SAVE ERR] {e}")
     atomic_write_json(ACTIVE_ORDERS_PATH, ACTIVE_ORDERS)
 
 
 def load_persistent_active_orders():
     global ACTIVE_ORDERS
+    try:
+        db_orders = db_load_all_orders()
+        if isinstance(db_orders, dict) and db_orders:
+            ACTIVE_ORDERS.update(db_orders)
+            print(f"[ACTIVE_ORDERS] loaded {len(db_orders)} orders from SQLite")
+            return
+    except Exception as e:
+        print(f"[DB ORDERS LOAD ERR] {e}")
     data = read_json_safe(ACTIVE_ORDERS_PATH, None)
     if isinstance(data, dict):
         ACTIVE_ORDERS.update(data)
@@ -679,15 +692,21 @@ def build_order_payload(data: dict):
         lang = "ru"
 
     tg_uid = data.get("user_id") or data.get("chat_id") or 0
+    client_email = str(data.get("email") or "").strip().lower()
+    client_phone = str(data.get("phone") or "").strip()
     modifier_pct = 0.0
+    cat_mods = {}
     try:
-        from admin_config import get_user_modifier
-        modifier_pct = get_user_modifier(tg_uid)
+        from admin_config import get_user_discount_entry
+        disc_entry = get_user_discount_entry(tg_uid, email=client_email, phone=client_phone)
+        if disc_entry:
+            modifier_pct = float(disc_entry.get("percent", 0.0))
+            cat_mods = disc_entry.get("cat_modifiers") or {}
     except Exception:
         modifier_pct = 0.0
 
-    # Автоматический пересчет позиций и итоговой суммы с учетом персональной скидки/наценки по Telegram ID
-    items = apply_personal_modifier_to_items(raw_items, modifier_pct)
+    # Автоматический пересчет позиций и итоговой суммы с учетом персональной скидки/наценки
+    items = apply_personal_modifier_to_items(raw_items, modifier_pct, cat_modifiers=cat_mods)
     try:
         from delivery_module import apply_delivery_to_order_items, yandex_navi_url
         items, _delivery_extra = apply_delivery_to_order_items(items, data)
@@ -756,6 +775,16 @@ def build_order_payload(data: dict):
 
     sync_to_google_sheet(order_id, data, total_sum, items_list=items, modifier_pct=modifier_pct)
     persist_active_orders()
+    try:
+        from stock_service import reserve_stock_for_order
+        reserve_stock_for_order(order_id, items)
+    except Exception as st_err:
+        print(f"[STOCK RESERVE WARN] {st_err}")
+    try:
+        from retention_worker import clear_abandoned_cart
+        clear_abandoned_cart(user_id=str(tg_uid), email=client_email, phone=client_phone)
+    except Exception:
+        pass
     return order_id, admin_header, client_header, total_sum
 
 def make_warehouse_keyboard(order_id: str):
