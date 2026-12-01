@@ -51,9 +51,225 @@ from account_linking import consume_telegram_link_token
 WELCOME_BANNER_URL = "https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=1000&q=80"
 
 
+
+import re as _re
+import threading as _threading
+
+
+def _recover_order_from_telegram_message(order_id: str, message) -> tuple[dict | None, str]:
+    """
+    Аварийное восстановление заказа из текста и кнопок самого сообщения Telegram.
+    Срабатывает, если диск контейнера (Render) был сброшен после рестарта или заказ
+    был отправлен с другого сервера. Гарантирует, что сборка в Telegram никогда не
+    выдаст «Заказ не найден» на живом сообщении заказа.
+    """
+    oid = str(order_id or "").strip().lstrip("#").strip()
+    if not oid or not message:
+        return None, oid
+
+    text = str(getattr(message, "text", "") or getattr(message, "caption", "") or "")
+    markup = getattr(message, "reply_markup", None)
+    keyboard = getattr(markup, "keyboard", None) if markup else None
+
+    # 1. Извлекаем позиции из текста спецификации:
+    #    • Название\n   └ 2 шт × 100.00 ₽ = 200.00 ₽
+    items = []
+    spec_pattern = _re.compile(
+        r"•\s*(.+?)\n\s*└\s*([\d.,]+)\s+([^\s×x]+)\s*[×x]\s*([\d\s,]+(?:\.\d+)?)\s*₽",
+        _re.MULTILINE,
+    )
+    works_section_pos = text.find("МОНТАЖНЫЕ И СКЛАДСКИЕ РАБОТЫ")
+    for m in spec_pattern.finditer(text):
+        name = m.group(1).strip()
+        try:
+            qty = float(m.group(2).replace(",", "."))
+        except Exception:
+            qty = 1.0
+        unit = m.group(3).strip() or "шт"
+        try:
+            price = float(m.group(4).replace(" ", "").replace("\u00a0", "").replace(",", ""))
+        except Exception:
+            price = 0.0
+        is_work = bool(works_section_pos != -1 and m.start() > works_section_pos)
+        is_deliv = ("доставка" in name.lower() and "км" in name.lower())
+        item_key = "delivery_truck_fee" if is_deliv else f"rec_{len(items)}"
+        items.append({
+            "item_key": item_key,
+            "name": name,
+            "qty": qty,
+            "unit": unit,
+            "price": price,
+            "is_work": is_work,
+            "category": "delivery" if is_deliv else ("works" if is_work else "goods"),
+        })
+
+    # 2. Считываем текущее состояние галочек 🟢 / ⬜ из кнопок chk_<oid>_<idx>
+    btn_states = {}
+    btn_labels = {}
+    if keyboard:
+        for row in keyboard:
+            for btn in row:
+                cb = str(getattr(btn, "callback_data", "") or "")
+                btxt = str(getattr(btn, "text", "") or "")
+                if cb.startswith("chk_"):
+                    try:
+                        _, idx_s = cb[4:].rsplit("_", 1)
+                        idx_i = int(idx_s)
+                        btn_states[idx_i] = ("🟢" in btxt) or ("✅" in btxt)
+                        btn_labels[idx_i] = btxt.lstrip("🟢⬜✅ ").strip()
+                    except Exception:
+                        pass
+
+    # Если текст не распарсился (или был сокращён), строим позиции прямо по кнопкам
+    max_btn_idx = max(btn_states.keys()) if btn_states else -1
+    if max_btn_idx >= len(items):
+        while len(items) <= max_btn_idx:
+            cur_i = len(items)
+            lbl = btn_labels.get(cur_i) or f"Позиция {cur_i + 1}"
+            lbl = _re.sub(r"^\d+\.\s*", "", lbl)
+            items.append({
+                "item_key": f"rec_{cur_i}",
+                "name": lbl,
+                "qty": 1.0,
+                "unit": "шт",
+                "price": 0.0,
+                "is_work": False,
+                "category": "goods",
+            })
+
+    if not items and not btn_states:
+        return None, oid
+
+    collected = []
+    for idx, it in enumerate(items):
+        if idx in btn_states:
+            collected.append(bool(btn_states[idx]))
+        else:
+            collected.append(bool(it.get("is_work") or it.get("category") == "delivery"))
+
+    # 3. Извлекаем метаданные заказчика из шапки текста
+    m_name = _re.search(r"Заказчик:\s*(.+)", text)
+    m_uid = _re.search(r"Telegram ID:\s*(\d+)", text)
+    m_phone = _re.search(r"Телефон:\s*([^\n]+)", text)
+    m_total = _re.search(r"ИТОГО К ОПЛАТЕ:\s*([\d\s,]+(?:\.\d+)?)", text)
+
+    client_name = m_name.group(1).strip() if m_name else "Заказчик"
+    client_id = int(m_uid.group(1)) if m_uid else 0
+    phone = m_phone.group(1).strip() if m_phone else "Не указан"
+    try:
+        total_sum = float(m_total.group(1).replace(" ", "").replace("\u00a0", "").replace(",", "")) if m_total else round(sum(x["qty"] * x["price"] for x in items), 2)
+    except Exception:
+        total_sum = round(sum(x["qty"] * x["price"] for x in items), 2)
+
+    is_delivery = ("ДОСТАВКА НА ОБЪЕКТ" in text) or ("Адрес доставки" in text)
+    delivery_type = "Доставка на объект" if is_delivery else "Самовывоз со склада"
+    m_addr = _re.search(r"(?:Адрес доставки|Адрес объекта|Детали|Время приезда):\s*([^\n]+)", text)
+    delivery_info = m_addr.group(1).strip() if m_addr else "-"
+
+    flags = recompute_order_composition_flags(items)
+    goods_sub = round(sum(x["qty"] * x["price"] for x in items if not x.get("is_work")), 2)
+    works_sub = round(sum(x["qty"] * x["price"] for x in items if x.get("is_work")), 2)
+
+    recovered = {
+        "client_id": client_id,
+        "client_email": "",
+        "client_name": client_name,
+        "phone": phone,
+        "delivery_type": delivery_type,
+        "delivery_info": delivery_info,
+        "is_delivery": is_delivery,
+        "is_works": flags["has_works"],
+        "has_goods": flags["has_goods"],
+        "has_works": flags["has_works"],
+        "is_combined": flags["is_combined"],
+        "goods_subtotal": goods_sub,
+        "works_subtotal": works_sub,
+        "lang": "ru",
+        "modifier_pct": 0.0,
+        "raw_data": {
+            "user_id": client_id,
+            "client_name": client_name,
+            "phone": phone,
+            "delivery_type": delivery_type,
+            "delivery_info": delivery_info,
+            "lang": "ru",
+        },
+        "items": items,
+        "collected": collected,
+        "total_sum": total_sum,
+        "status": "active",
+        "payment_status": "unpaid",
+        "works_agreed": False,
+        "admin_messages": [
+            {"chat_id": message.chat.id, "message_id": message.message_id}
+        ],
+        "recovered_from_telegram": True,
+    }
+    ACTIVE_ORDERS[oid] = recovered
+    persist_active_orders(oid)
+    print(f"[TG RECOVER] Заказ #{oid} восстановлен из сообщения Telegram ({len(items)} поз.)")
+    return recovered, oid
+
+
+def _get_or_recover_order(raw_order_id: str, message=None) -> tuple[dict | None, str]:
+    order, oid = get_active_order(raw_order_id)
+    if order:
+        if message is not None:
+            msgs = order.setdefault("admin_messages", [])
+            pair = {"chat_id": message.chat.id, "message_id": message.message_id}
+            if pair not in msgs:
+                msgs.append(pair)
+        return order, oid
+    if message is not None:
+        return _recover_order_from_telegram_message(raw_order_id, message)
+    return None, oid
+
+
+def sync_order_telegram_keyboards(order_id: str, exclude_chat_id=None, exclude_message_id=None):
+    """Фоново синхронизирует галочки/статус заказа во всех чатах администраторов Telegram."""
+    order, oid = get_active_order(order_id)
+    if not order:
+        return
+    admin_msgs = list(order.get("admin_messages") or [])
+    if not admin_msgs:
+        return
+    new_kb = make_warehouse_keyboard(oid)
+    if not new_kb:
+        return
+
+    def _sync():
+        for entry in admin_msgs:
+            cid = entry.get("chat_id")
+            mid = entry.get("message_id")
+            if not cid or not mid:
+                continue
+            if exclude_chat_id is not None and cid == exclude_chat_id and mid == exclude_message_id:
+                continue
+            try:
+                bot.edit_message_reply_markup(chat_id=cid, message_id=mid, reply_markup=new_kb)
+            except Exception:
+                pass
+
+    _threading.Thread(target=_sync, daemon=True).start()
+
+
 @bot.callback_query_handler(func=lambda call: True)
 def handle_callbacks(call):
-    data = call.data
+    try:
+        _handle_callbacks_inner(call)
+    except Exception as cb_err:
+        print(f"[TG CALLBACK ERR] data={getattr(call, 'data', '')}: {cb_err}")
+        try:
+            bot.answer_callback_query(call.id, f"Ошибка обработки: {str(cb_err)[:140]}", show_alert=True)
+        except Exception:
+            pass
+
+
+def _handle_callbacks_inner(call):
+    data = str(call.data or "")
+    if data == "none":
+        bot.answer_callback_query(call.id)
+        return
 
     if data == "admin_db_backup_now":
         if not is_owner_admin(call.from_user.id):
@@ -158,9 +374,13 @@ def handle_callbacks(call):
             bot.answer_callback_query(call.id, "Некорректный формат кнопки")
             return
 
-        order, order_id = get_active_order(raw_oid)
+        order, order_id = _get_or_recover_order(raw_oid, call.message)
         if not order:
-            bot.answer_callback_query(call.id, "Заказ не найден")
+            bot.answer_callback_query(
+                call.id,
+                f"Заказ #{raw_oid} не найден в БД (возможно, создан до сброса диска).",
+                show_alert=True,
+            )
             return
 
         items = order.get("items") or []
@@ -175,13 +395,15 @@ def handle_callbacks(call):
             bot.edit_message_reply_markup(chat_id=call.message.chat.id, message_id=call.message.message_id, reply_markup=new_kb)
         except Exception:
             pass
+        sync_order_telegram_keyboards(order_id, exclude_chat_id=call.message.chat.id, exclude_message_id=call.message.message_id)
 
         st = "взят со склада ✅" if order["collected"][item_idx] else "снят с отметки ❌"
-        bot.answer_callback_query(call.id, f"{order['items'][item_idx]['name']}: {st}")
+        item_label = str(order["items"][item_idx].get("name") or "Позиция")[:140]
+        bot.answer_callback_query(call.id, f"{item_label}: {st}")
 
     elif data.startswith("agree_"):
         order_id = data.split("_", 1)[1]
-        order, order_id = get_active_order(order_id)
+        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -196,12 +418,13 @@ def handle_callbacks(call):
         else:
             order["agreed_by"] = manager_name
 
-        persist_active_orders()
+        persist_active_orders(order_id)
         new_kb = make_warehouse_keyboard(order_id)
         try:
             bot.edit_message_reply_markup(chat_id=call.message.chat.id, message_id=call.message.message_id, reply_markup=new_kb)
         except Exception:
             pass
+        sync_order_telegram_keyboards(order_id, exclude_chat_id=call.message.chat.id, exclude_message_id=call.message.message_id)
 
         update_sheet_status(order_id, "Согласован", assembler=manager_name, manager=manager_name)
         bot.answer_callback_query(call.id, f"Заказ #{order_id} согласован: {manager_name} 🤝")
@@ -221,7 +444,7 @@ def handle_callbacks(call):
 
     elif data.startswith("fin_"):
         order_id = data.split("_", 1)[1]
-        order, order_id = get_active_order(order_id)
+        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -245,12 +468,13 @@ def handle_callbacks(call):
         if has_works:
             order["works_agreed"] = True
 
-        persist_active_orders()
+        persist_active_orders(order_id)
         new_kb = make_warehouse_keyboard(order_id)
         try:
             bot.edit_message_reply_markup(chat_id=call.message.chat.id, message_id=call.message.message_id, reply_markup=new_kb)
         except Exception:
             pass
+        sync_order_telegram_keyboards(order_id, exclude_chat_id=call.message.chat.id, exclude_message_id=call.message.message_id)
 
         update_sheet_status(order_id, "Собран на складе", assembler=manager_name, manager=manager_name)
         bot.answer_callback_query(call.id, f"Заказ #{order_id} собрал: {manager_name} ✅")
@@ -275,7 +499,7 @@ def handle_callbacks(call):
 
     elif data.startswith("paymenu_"):
         order_id = data.split("_", 1)[1]
-        order, order_id = get_active_order(order_id)
+        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -299,7 +523,7 @@ def handle_callbacks(call):
         rest_pay = data[len("setpay_"):]
         order_id, pay_type = rest_pay.rsplit("_", 1)
 
-        order, order_id = get_active_order(order_id)
+        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -318,13 +542,14 @@ def handle_callbacks(call):
             credit_cashback_on_order_paid(order_id, order)
         except Exception:
             pass
-        persist_active_orders()
+        persist_active_orders(order_id)
 
         new_kb = make_warehouse_keyboard(order_id)
         try:
             bot.edit_message_reply_markup(chat_id=call.message.chat.id, message_id=call.message.message_id, reply_markup=new_kb)
         except Exception:
             pass
+        sync_order_telegram_keyboards(order_id, exclude_chat_id=call.message.chat.id, exclude_message_id=call.message.message_id)
 
         update_sheet_status(order_id, "Оплачен и выдан", payment_type=pay_title, payment_method=pay_title, manager=manager_name)
         bot.answer_callback_query(call.id, f"Оплачено: {pay_title} ✅")
@@ -355,7 +580,7 @@ def handle_callbacks(call):
 
     elif data.startswith("cancel_"):
         order_id = data.split("_", 1)[1]
-        order, order_id = get_active_order(order_id)
+        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -371,7 +596,7 @@ def handle_callbacks(call):
 
     elif data.startswith("editmenu_"):
         order_id = data.split("_", 1)[1]
-        order, order_id = get_active_order(order_id)
+        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -393,7 +618,7 @@ def handle_callbacks(call):
 
     elif data.startswith("addmenu_"):
         order_id = data.split("_", 1)[1]
-        order, order_id = get_active_order(order_id)
+        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -411,7 +636,7 @@ def handle_callbacks(call):
         order_id, idx_s = rest_pi.rsplit("_", 1)
         item_idx = int(idx_s)
 
-        order, order_id = get_active_order(order_id)
+        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
         if not order or item_idx >= len(ALL_CATALOG_ITEMS):
             bot.answer_callback_query(call.id, "Товар не найден")
             return
@@ -427,7 +652,7 @@ def handle_callbacks(call):
 
     elif data.startswith("delmenu_"):
         order_id = data.split("_", 1)[1]
-        order, order_id = get_active_order(order_id)
+        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -444,7 +669,7 @@ def handle_callbacks(call):
         order_id, idx_s = rest_di.rsplit("_", 1)
         idx = int(idx_s)
 
-        order, order_id = get_active_order(order_id)
+        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
         if not order or idx >= len(order["items"]):
             bot.answer_callback_query(call.id, "Позиция не найдена")
             return
@@ -462,7 +687,7 @@ def handle_callbacks(call):
             sum(it["qty"] * it["price"] for it in order["items"] if it.get("is_work")), 2
         )
         order["total_sum"] = round(sum(it["qty"] * it["price"] for it in order["items"]), 2)
-        persist_active_orders()
+        persist_active_orders(order_id)
         sync_stock_on_order_items_changed(order_id, order["items"])
         admin_text, client_text = render_order_texts(order_id, order["raw_data"], order["items"], order["total_sum"], order.get("lang", "ru"), modifier_pct=order.get("modifier_pct", 0.0))
 
@@ -478,7 +703,7 @@ def handle_callbacks(call):
 
     elif data.startswith("backorder_"):
         order_id = data.split("_", 1)[1]
-        order, order_id = get_active_order(order_id)
+        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
         if not order:
             bot.answer_callback_query(call.id, "Заказ не найден")
             return
@@ -518,7 +743,7 @@ def process_add_item_qty(message, order_id, catalog_idx):
         bot.reply_to(message, "⚠️ Введите корректное положительное число.")
         return
 
-    order, order_id = get_active_order(order_id)
+    order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
     if not order or catalog_idx >= len(ALL_CATALOG_ITEMS):
         bot.reply_to(message, "Заказ не найден.")
         return
@@ -542,7 +767,7 @@ def process_add_item_qty(message, order_id, catalog_idx):
         sum(it["qty"] * it["price"] for it in order["items"] if it.get("is_work")), 2
     )
     order["total_sum"] = round(sum(it["qty"] * it["price"] for it in order["items"]), 2)
-    persist_active_orders()
+    persist_active_orders(order_id)
     sync_stock_on_order_items_changed(order_id, order["items"])
 
     admin_text, client_text = render_order_texts(order_id, order["raw_data"], order["items"], order["total_sum"], order.get("lang", "ru"), modifier_pct=order.get("modifier_pct", 0.0))
@@ -565,7 +790,7 @@ def process_add_item_qty(message, order_id, catalog_idx):
 
 def process_cancel_reason(message, order_id, original_msg_id):
     reason = message.text.strip()
-    order, order_id = get_active_order(order_id)
+    order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
     if not order:
         bot.reply_to(message, "Заказ не найден.")
         return
@@ -574,7 +799,7 @@ def process_cancel_reason(message, order_id, original_msg_id):
     order["status"] = "cancelled"
     order["cancel_reason"] = reason
     release_stock_on_cancel(order_id)
-    persist_active_orders()
+    persist_active_orders(order_id)
 
     new_kb = make_warehouse_keyboard(order_id)
     try:

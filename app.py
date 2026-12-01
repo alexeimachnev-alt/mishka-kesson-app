@@ -32,11 +32,16 @@ register_all_blueprints(app)
 
 @app.route(f"/webhook/{BOT_TOKEN}", methods=["POST"])
 def telegram_webhook():
-    if request.headers.get("content-type") == "application/json":
-        json_string = request.get_data().decode("utf-8")
-        update = telebot.types.Update.de_json(json_string)
-        bot.process_new_updates([update])
-        return "OK", 200
+    ct = (request.headers.get("content-type") or "").lower()
+    if request.is_json or "application/json" in ct:
+        try:
+            json_string = request.get_data().decode("utf-8")
+            update = telebot.types.Update.de_json(json_string)
+            bot.process_new_updates([update])
+            return "OK", 200
+        except Exception as e:
+            print(f"[TG WEBHOOK ERR] {e}")
+            return "OK", 200
     return "Forbidden", 403
 
 
