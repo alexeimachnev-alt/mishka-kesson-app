@@ -75,3 +75,17 @@ curl -s -X POST https://mishka-kesson-app.onrender.com/api/auth/send_email_code 
 2. Убедиться, что в репозитории есть `brevo_mail.py`.
 3. Переменные Brevo на Render.
 4. В Brevo: отправитель верифицирован, лимиты API не исчерпаны.
+
+## Новые возможности API v4 (iOS + Android)
+
+Подробные модели на Swift и Kotlin находятся в файле `MOBILE_INTEGRATION_GUIDE.md`.
+
+| Method | Path | Описание |
+|--------|------|----------|
+| GET | `/api/config?version=N` | Кэширование прайса по `catalog_version` (`not_modified: true` на слабом LTE) + остатки склада `stock_map` |
+| POST | `/api/auth/telegram_link/create` | Генерация deep-link `https://t.me/<bot>?start=link_<CODE>` для объединения с Telegram |
+| GET | `/api/auth/telegram_link/status` | Статус связки аккаунтов и объединённая скидка |
+| POST | `/api/quote/pdf` | Генерация КП в PDF с наценкой монтажника (`margin_mode`: `none` / `percent` / `fixed`) |
+| GET/POST/DELETE | `/api/drafts` | Облачные черновики смет (общие для iOS, Android и Telegram) |
+| GET | `/api/orders/<order_id>/qr.svg` | QR-код заказа для самовывоза со склада |
+| GET | `/api/orders/<order_id>/pickup_card` | Карточка заказа при сканировании QR-кода |

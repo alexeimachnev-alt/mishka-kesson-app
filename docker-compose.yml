@@ -9,9 +9,17 @@ services:
       - .env
     environment:
       PORT: "8080"
+      MISHKA_DATA_DIR: /app/data
+      MISHKA_DB_PATH: /app/data/mishka.db
       IOS_PUSH_TOKENS_PATH: /app/data/ios_push_tokens.json
     volumes:
       - mishka-data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 25s
 
 volumes:
   mishka-data:

@@ -4,7 +4,8 @@ WORKDIR /app
 
 ENV PYTHONUNBUFFERED=1 \
     PORT=8080 \
-    MISHKA_DATA_DIR=/app/data
+    MISHKA_DATA_DIR=/app/data \
+    MISHKA_DB_PATH=/app/data/mishka.db
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -17,9 +18,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app.py bot_handlers.py brevo_mail.py calc_module.py calc_well.py calc_extras.py delivery_module.py \
     warehouse_items.py ios_push.py admin_config.py ios_auth_helpers.py repo_constants.py constants.py \
     storage_utils.py audit_store.py excel_catalog.py kp_pdf.py \
-    db_layer.py stock_service.py account_linking.py retention_worker.py ./
+    db_layer.py db_backup.py qr_utils.py stock_service.py account_linking.py retention_worker.py ./
 COPY blueprints/ ./blueprints/
 COPY templates/ ./templates/
+COPY static/ ./static/
 
 RUN mkdir -p /app/data
 

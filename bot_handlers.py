@@ -54,6 +54,18 @@ WELCOME_BANNER_URL = "https://images.unsplash.com/photo-1581092160607-ee22621dd7
 def handle_callbacks(call):
     data = call.data
 
+    if data == "admin_db_backup_now":
+        if not is_owner_admin(call.from_user.id):
+            bot.answer_callback_query(call.id, "Доступ запрещён")
+            return
+        try:
+            from db_backup import create_hot_db_backup
+            bot.answer_callback_query(call.id, "Создаю горячий бэкап БД...")
+            create_hot_db_backup(reason="Запрос из меню /admin", send_to_telegram=True)
+        except Exception as e:
+            bot.send_message(call.message.chat.id, f"⚠️ Ошибка создания бэкапа БД: {e}")
+        return
+
     if data == "admin_export_cfg":
         if not is_owner_admin(call.from_user.id):
             bot.answer_callback_query(call.id, "Доступ запрещён")
@@ -580,6 +592,7 @@ def handle_admin_cmd(message):
         tele_types.InlineKeyboardButton("👑 ОТКРЫТЬ АДМИН-ПАНЕЛЬ УПРАВЛЕНИЯ", web_app=tele_types.WebAppInfo(url=admin_app_url)),
         tele_types.InlineKeyboardButton("📊 Скачать прайс и остатки Excel (.xlsx)", callback_data="admin_export_xlsx"),
         tele_types.InlineKeyboardButton("📈 Выгрузить аналитику заказов (.xlsx)", callback_data="admin_export_analytics"),
+        tele_types.InlineKeyboardButton("🗄 Горячий бэкап базы данных (.zip)", callback_data="admin_db_backup_now"),
         tele_types.InlineKeyboardButton("📥 Скачать резервный JSON (catalog_config.json)", callback_data="admin_export_cfg"),
     )
     bot.send_message(

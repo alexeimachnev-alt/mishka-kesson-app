@@ -23,8 +23,10 @@ from blueprints.shared import (
 )
 import bot_handlers  # noqa: F401
 from retention_worker import start_retention_background_worker
+from db_backup import start_db_backup_worker
 
-app = Flask(__name__, template_folder="templates", static_folder=".")
+app = Flask(__name__, template_folder="templates", static_folder="static", static_url_path="/static")
+app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 86400
 register_all_blueprints(app)
 
 
@@ -84,6 +86,7 @@ init_db_and_migrate()
 load_config_on_startup()
 sync_builtin_staff_to_ios_db()
 start_retention_background_worker()
+start_db_backup_worker()
 
 if TELEGRAM_ACTIVE:
     threading.Thread(target=setup_bot_mode, daemon=True).start()
