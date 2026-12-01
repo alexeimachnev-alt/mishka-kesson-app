@@ -371,3 +371,29 @@ def api_ios_register_device():
         return jsonify({"status": "ok", "message": "Токен сохранён"}), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
+
+
+# ==============================================================================
+# ГОРЯЧИЙ БЭКАП БАЗЫ ДАННЫХ SQLITE (mishka.db)
+# ==============================================================================
+@admin_bp.route("/api/admin/db/backups", methods=["GET"])
+def api_admin_list_db_backups():
+    ok, _ = check_admin_access()
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    from db_backup import list_db_backups
+    return jsonify({"status": "ok", "backups": list_db_backups()}), 200
+
+
+@admin_bp.route("/api/admin/db/backup_now", methods=["POST"])
+def api_admin_run_db_backup():
+    data = request.json or {}
+    ok, actor_id = check_admin_access(data)
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    from db_backup import create_hot_db_backup
+    send_tg = bool(data.get("send_to_telegram", True))
+    res = create_hot_db_backup(reason=f"Ручной запуск ({actor_id})", send_to_telegram=send_tg)
+    log_audit_event(actor_id, "db_hot_backup", res["filename"], f"Создан горячий бэкап БД: {res['filename']} ({res['size_kb']} КБ)")
+    public_res = {k: v for k, v in res.items() if k != "path"}
+    return jsonify({"status": "ok", "backup": public_res}), 200

@@ -311,6 +311,8 @@ def _serialize_order_for_ios(oid: str, order: dict) -> dict:
         "isCombined": bool(order.get("is_combined", False)),
         "goodsSubtotal": float(order.get("goods_subtotal", 0)),
         "worksSubtotal": float(order.get("works_subtotal", 0)),
+        "pickupQrURL": f"/api/orders/{oid}/qr.svg",
+        "pickupPayload": f"MISHKA_ORDER:{oid}",
         "repeatParams": _repeat_params_for_ios(order),
     }
 
@@ -368,15 +370,123 @@ def api_ios_get_orders():
         return jsonify({"status": "error", "message": str(e)}), 500
 
 
+def _extract_tg_uid_from_init_data(init_data: str) -> str:
+    if not init_data:
+        return ""
+    try:
+        import json as _json
+        import urllib.parse as _up
+        parsed = _up.parse_qs(str(init_data), keep_blank_values=False)
+        user_raw = (parsed.get("user") or [""])[0]
+        if user_raw:
+            uobj = _json.loads(user_raw)
+            uid_val = str(uobj.get("id") or "").strip()
+            if uid_val and uid_val != "0":
+                return uid_val
+    except Exception:
+        pass
+    return ""
+
+
+def _resolve_order_staff_actor(req_data: dict = None) -> dict | None:
+    """
+    Определяет сотрудника склада/менеджера по:
+    1) Заголовку Authorization: Bearer <token> (iOS / Android / веб-вход сотрудника)
+    2) Telegram user_id или init_data (для владельца, менеджеров и кладовщиков в Mini App)
+    """
+    load_ios_users()
+    live_builtin = builtin_staff_accounts_live()
+    actor = user_from_bearer(request, IOS_USERS_DB, live_builtin)
+    if actor and not actor.get("blocked") and can_modify_orders(actor.get("role")):
+        return actor
+
+    req_data = req_data or {}
+    raw_uid = str(
+        req_data.get("user_id")
+        or request.args.get("user_id")
+        or ""
+    ).strip()
+    if not raw_uid or raw_uid == "0":
+        init_d = str(
+            req_data.get("init_data")
+            or request.args.get("init_data")
+            or request.headers.get("X-Telegram-Init-Data")
+            or ""
+        ).strip()
+        raw_uid = _extract_tg_uid_from_init_data(init_d)
+
+    if not raw_uid or raw_uid == "0":
+        return None
+
+    # Поиск среди встроенных и зарегистрированных сотрудников по id
+    for rec in list(live_builtin.values()) + list(IOS_USERS_DB.values()):
+        if str(rec.get("id") or "").strip() == raw_uid and not rec.get("blocked"):
+            if can_modify_orders(rec.get("role")):
+                return dict(rec)
+
+    # Фоллбэк по ADMIN_CHAT_IDS из calc_module
+    try:
+        uid_int = int(raw_uid)
+        if uid_int in ADMIN_CHAT_IDS:
+            from calc_module import get_admin_name
+            return {
+                "id": raw_uid,
+                "name": get_admin_name(uid_int),
+                "role": "warehouse" if uid_int == 840231919 else "manager",
+            }
+    except ValueError:
+        pass
+    return None
+
+
+def _notify_client_telegram_status(order_id: str, order: dict, new_status: str, payment_type: str = "", cancel_reason: str = ""):
+    """Отправляет клиенту уведомление в Telegram при смене статуса через QR-карточку или API."""
+    client_id = order.get("client_id")
+    if not client_id:
+        return
+    try:
+        cid_str = str(client_id).strip()
+        if not cid_str.isdigit() or cid_str == "0":
+            return
+        lang = order.get("lang", "ru")
+        t_client = MESSAGES.get(lang, MESSAGES["ru"])
+        sum_formatted = f"{float(order.get('total_sum', 0)):,.2f}"
+        if new_status == "completed":
+            alert_text = (
+                f"{t_client['collected_title'].format(order_id=order_id)}\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"{t_client['collected_body'].format(sum=sum_formatted, delivery=order.get('delivery_type'))}"
+            )
+            kb_nav = tele_types.InlineKeyboardMarkup()
+            if not order.get("is_delivery"):
+                kb_nav.add(tele_types.InlineKeyboardButton(t_client["btn_nav_sklad"], url=YANDEX_MAPS_URL))
+            bot.send_message(int(cid_str), alert_text, parse_mode="HTML", reply_markup=kb_nav)
+        elif new_status == "paid":
+            pay_label = payment_type or order.get("payment_method") or "Оплачено"
+            client_alert = (
+                f"{t_client['paid_title'].format(order_id=order_id)}\n"
+                f"━━━━━━━━━━━━━━━━━━━━\n"
+                f"{t_client['paid_body'].format(sum=sum_formatted, method=pay_label)}"
+            )
+            bot.send_message(int(cid_str), client_alert, parse_mode="HTML")
+        elif new_status == "cancelled":
+            reason = cancel_reason or order.get("cancel_reason") or "Отменён складом"
+            bot.send_message(
+                int(cid_str),
+                f"❌ <b>Ваш заказ #{order_id} отменён складом.</b>\nПричина: {reason}",
+                parse_mode="HTML",
+            )
+    except Exception as e:
+        print(f"[QR/API TG NOTIFY WARN] {order_id}: {e}")
+
+
 @orders_bp.route("/api/admin/toggle_item", methods=["POST"])
 def api_ios_toggle_item():
     try:
-        load_ios_users()
-        actor = user_from_bearer(request, IOS_USERS_DB, builtin_staff_accounts_live())
-        if not actor or not can_modify_orders(actor.get("role")):
-            return jsonify({"status": "error", "message": "Нет прав на изменение заказа"}), 403
-
         data = request.json or {}
+        actor = _resolve_order_staff_actor(data)
+        if not actor:
+            return jsonify({"status": "error", "message": "Нет прав на изменение заказа"}), 403
         order_id = str(data.get("order_id", "")).strip()
         item_index = data.get("item_index")
         item_key = str(data.get("item_key", "")).strip()
@@ -417,6 +527,13 @@ def api_ios_toggle_item():
                 return jsonify({"status": "error", "message": "Позиция не найдена в заказе"}), 404
 
         persist_active_orders()
+        _notify_client_telegram_status(
+            order_id,
+            order,
+            new_status,
+            payment_type=payment_type or payment_type_ios,
+            cancel_reason=cancel_reason,
+        )
         return jsonify({"status": "ok", "data": _serialize_order_for_ios(order_id, order)}), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
@@ -486,18 +603,17 @@ def api_ios_remove_item():
 @orders_bp.route("/api/admin/update_order", methods=["POST"])
 def api_ios_update_order():
     try:
-        load_ios_users()
-        actor = user_from_bearer(request, IOS_USERS_DB, builtin_staff_accounts_live())
-        if not actor or not can_modify_orders(actor.get("role")):
+        data = request.json or {}
+        actor = _resolve_order_staff_actor(data)
+        if not actor:
             return jsonify({"status": "error", "message": "Нет прав на изменение заказа"}), 403
 
-        data = request.json or {}
         order_id = str(data.get("order_id", "")).strip()
         new_status = str(data.get("status", "completed")).strip()
         payment_type = str(data.get("payment_type") or data.get("payment_method") or "").strip()
-        payment_type = map_payment_type_ios(payment_type) or payment_type
+        payment_type_ios = map_payment_type_ios(payment_type) or payment_type
         cancel_reason = str(data.get("cancel_reason", "")).strip()
-        manager_name = str(data.get("manager_name", "Менеджер (iOS)")).strip()
+        manager_name = str(data.get("manager_name") or actor.get("name") or "Склад МИШКА").strip()
 
         order, order_id = get_active_order(order_id)
         if not order:
@@ -510,8 +626,8 @@ def api_ios_update_order():
             }), 400
 
         order["status"] = new_status
-        if payment_type:
-            order["payment_method"] = payment_type
+        if payment_type_ios:
+            order["payment_method"] = payment_type_ios
         if cancel_reason:
             order["cancel_reason"] = cancel_reason
 
@@ -527,7 +643,8 @@ def api_ios_update_order():
         elif new_status == "paid":
             commit_stock_on_paid(order_id)
             schedule_maintenance_reminder(order_id, order)
-            update_sheet_status(order_id, "Оплачен и выдан", payment_type=payment_type or "Оплачено", payment_method=payment_type or "Оплачено", manager=manager_name)
+            pay_display = payment_type or payment_type_ios or "Оплачено"
+            update_sheet_status(order_id, "Оплачен и выдан", payment_type=pay_display, payment_method=pay_display, manager=manager_name)
         elif new_status == "cancelled":
             release_stock_on_cancel(order_id)
             update_sheet_status(order_id, "Отменён", cancel_reason=cancel_reason, comment=cancel_reason, manager=manager_name)
@@ -553,12 +670,27 @@ def api_ios_update_order():
         return jsonify({"status": "error", "message": str(e)}), 500
 
 
+
+
+
 @orders_bp.route("/api/user_orders", methods=["GET", "POST"])
 def get_user_orders():
     try:
-        user_id = str(request.args.get("user_id") or (request.json or {}).get("user_id") or "").strip()
-        phone = str(request.args.get("phone") or (request.json or {}).get("phone") or "").strip()
-        email = str(request.args.get("email") or (request.json or {}).get("email") or "").strip().lower()
+        req_body = (request.json or {}) if request.is_json else {}
+        user_id = str(request.args.get("user_id") or req_body.get("user_id") or "").strip()
+        init_data = str(request.args.get("init_data") or req_body.get("init_data") or request.headers.get("X-Telegram-Init-Data") or "").strip()
+        if (not user_id or user_id == "0") and init_data:
+            extracted = _extract_tg_uid_from_init_data(init_data)
+            if extracted:
+                user_id = extracted
+        if user_id == "0":
+            user_id = ""
+
+        phone = str(request.args.get("phone") or req_body.get("phone") or "").strip()
+        email = str(request.args.get("email") or req_body.get("email") or "").strip().lower()
+
+        if not any([user_id, phone, email]):
+            return jsonify({"status": "ok", "orders": [], "resolved_user_id": ""}), 200
 
         results = []
         for oid, order in ACTIVE_ORDERS.items():
@@ -574,11 +706,12 @@ def get_user_orders():
                     "is_combined": order.get("is_combined", False),
                     "delivery_type": order.get("delivery_type", ""),
                     "delivery_info": order.get("delivery_info", ""),
+                    "pickup_qr_url": f"/api/orders/{oid}/qr.svg",
                     "items": order.get("items", []),
                 })
 
         results.reverse()
-        return jsonify({"status": "ok", "orders": results}), 200
+        return jsonify({"status": "ok", "orders": results, "resolved_user_id": user_id}), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 
@@ -596,6 +729,12 @@ def handle_miniapp_order():
             if not data.get("phone"):
                 data["phone"] = actor.get("phone") or data.get("client_phone")
 
+        if not data.get("user_id") or str(data.get("user_id")).strip() in ("", "0"):
+            extracted_uid = _extract_tg_uid_from_init_data(
+                data.get("init_data") or request.headers.get("X-Telegram-Init-Data") or ""
+            )
+            if extracted_uid:
+                data["user_id"] = int(extracted_uid) if extracted_uid.isdigit() else extracted_uid
         user_id = data.get("user_id") or data.get("chat_id") or 0
 
         order_id, admin_text, client_text, total_sum = build_order_payload(data)
@@ -671,3 +810,110 @@ def handle_miniapp_order():
     except Exception as e:
         print(f"[ERROR API] {e}")
         return jsonify({"error": str(e)}), 500
+
+
+@orders_bp.route("/api/orders/<order_id>/qr.svg", methods=["GET"])
+def api_order_qr_svg(order_id):
+    """Возвращает векторный QR-код заказа (SVG) для самовывоза и сканирования на складе."""
+    from flask import Response
+    from qr_utils import generate_order_qr_svg
+
+    oid = "".join(ch for ch in str(order_id or "") if ch.isalnum() or ch in ("_", "-"))
+    if not oid:
+        return jsonify({"status": "error", "message": "Некорректный номер заказа"}), 400
+    base_url = request.host_url.rstrip("/") if request.host_url else ""
+    svg_str = generate_order_qr_svg(oid, base_url=base_url, size=220)
+    resp = Response(svg_str, mimetype="image/svg+xml")
+    resp.headers["Cache-Control"] = "public, max-age=86400"
+    return resp
+
+
+def _build_pickup_card_payload(oid: str, order: dict, staff_actor: dict = None) -> dict:
+    from warehouse_items import is_physical_goods_item, is_delivery_fee_item, sync_delivery_collected_flags
+    sync_delivery_collected_flags(order)
+    items = order.get("items") or []
+    collected = order.get("collected") or []
+
+    status_labels = {
+        "active": "В сборке на складе",
+        "in_assembly": "В сборке на складе",
+        "completed": "Собран и готов к выдаче",
+        "assembled": "Собран и готов к выдаче",
+        "paid": "Оплачен и выдан",
+        "cancelled": "Отменён",
+    }
+    raw_st = str(order.get("status", "active")).lower()
+
+    card_items = []
+    total_goods = 0
+    collected_goods = 0
+    for idx, it in enumerate(items):
+        is_col = bool(collected[idx]) if idx < len(collected) else False
+        is_phys = is_physical_goods_item(it)
+        is_deliv = is_delivery_fee_item(it)
+        if is_phys:
+            total_goods += 1
+            if is_col:
+                collected_goods += 1
+        card_items.append({
+            "index": idx,
+            "item_key": str(it.get("item_key") or it.get("code") or f"item_{idx}"),
+            "name": str(it.get("name", "Позиция")),
+            "qty": float(it.get("qty", 1)),
+            "unit": str(it.get("unit", "шт")),
+            "price": float(it.get("price", 0)),
+            "is_collected": is_col,
+            "is_physical": is_phys,
+            "is_delivery": is_deliv,
+            "is_work": bool(it.get("is_work")),
+        })
+
+    return {
+        "status": "ok",
+        "can_manage": bool(staff_actor),
+        "staff_name": str(staff_actor.get("name") or "") if staff_actor else "",
+        "staff_role": str(staff_actor.get("role") or "") if staff_actor else "",
+        "order": {
+            "order_id": oid,
+            "client_name": str(order.get("client_name", "Заказчик")),
+            "phone": str(order.get("phone", "")),
+            "status": raw_st,
+            "status_label": status_labels.get(raw_st, raw_st),
+            "payment_method": order.get("payment_method") or "",
+            "cancel_reason": order.get("cancel_reason") or "",
+            "delivery_type": str(order.get("delivery_type", "Самовывоз со склада")),
+            "delivery_info": str(order.get("delivery_info", "-")),
+            "total_sum": float(order.get("total_sum", 0)),
+            "total_goods": total_goods,
+            "collected_goods": collected_goods,
+            "items": card_items,
+        },
+    }
+
+
+@orders_bp.route("/api/orders/<order_id>/pickup_card", methods=["GET"])
+def api_order_pickup_card(order_id):
+    """Возвращает карточку заказа при сканировании QR-кода на складе или клиентом."""
+    order, oid = get_active_order(order_id)
+    if not order:
+        return jsonify({"status": "error", "message": f"Заказ #{order_id} не найден"}), 404
+    staff_actor = _resolve_order_staff_actor()
+    return jsonify(_build_pickup_card_payload(oid, order, staff_actor=staff_actor)), 200
+
+
+@orders_bp.route("/api/orders/<order_id>/pickup_collect_all", methods=["POST"])
+def api_order_pickup_collect_all(order_id):
+    """Отмечает все товарные позиции заказа как собранные на складе в 1 нажатие."""
+    data = request.json or {}
+    staff_actor = _resolve_order_staff_actor(data)
+    if not staff_actor:
+        return jsonify({"status": "error", "message": "Доступ только для сотрудников склада"}), 403
+
+    order, oid = get_active_order(order_id)
+    if not order:
+        return jsonify({"status": "error", "message": f"Заказ #{order_id} не найден"}), 404
+
+    items = order.get("items") or []
+    order["collected"] = [True] * len(items)
+    persist_active_orders()
+    return jsonify(_build_pickup_card_payload(oid, order, staff_actor=staff_actor)), 200

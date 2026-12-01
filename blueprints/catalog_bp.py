@@ -43,20 +43,42 @@ def api_get_config():
     user_id = request.args.get("user_id", "")
     email = request.args.get("email", "")
     phone = request.args.get("phone", "")
+    client_ver_raw = request.args.get("version", "").strip()
     owner_flag = is_owner_admin(user_id)
     cfg = get_full_config(include_all_discounts=owner_flag)
+    cur_ver = int(cfg.get("catalog_version", 1))
     disc_entry = get_user_discount_entry(user_id, email=email, phone=phone)
     personal_mod = float(disc_entry.get("percent", 0.0)) if disc_entry else 0.0
     cat_mods = (disc_entry.get("cat_modifiers") or {}) if disc_entry else {}
     linked = expand_linked_identities(user_id=str(user_id), email=str(email), phone=str(phone))
+    stock_map = get_public_stock_map()
+
+    # Экономия LTE-трафика: если клиент уже закэшировал текущую версию каталога и он не владелец
+    try:
+        if client_ver_raw and not owner_flag and int(client_ver_raw) == cur_ver:
+            return jsonify({
+                "status": "ok",
+                "not_modified": True,
+                "is_owner": False,
+                "owner_id": OWNER_ADMIN_ID,
+                "personal_modifier": personal_mod,
+                "cat_modifiers": cat_mods,
+                "catalog_version": cur_ver,
+                "stock_map": stock_map,
+                "linked": linked,
+            }), 200
+    except ValueError:
+        pass
+
     return jsonify({
         "status": "ok",
+        "not_modified": False,
         "is_owner": owner_flag,
         "owner_id": OWNER_ADMIN_ID,
         "personal_modifier": personal_mod,
         "cat_modifiers": cat_mods,
-        "catalog_version": cfg.get("catalog_version", 1),
-        "stock_map": get_public_stock_map(),
+        "catalog_version": cur_ver,
+        "stock_map": stock_map,
         "linked": linked,
         "config": cfg,
     }), 200
