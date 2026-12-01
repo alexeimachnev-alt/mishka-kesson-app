@@ -1052,6 +1052,8 @@ let currentOrderMode = 'materials';
           user_id: tgUserId,
           init_data: (tgApp && tgApp.initData) ? tgApp.initData : '',
           worker_tag: tgUserTag,
+          promo_code: (document.getElementById('orderPromoCodeInput')?.value || '').trim().toUpperCase(),
+          use_wallet_rub: parseFloat(document.getElementById('useWalletBonusInput')?.value || '0') || 0,
           equip_type: equipEl ? equipEl.value : 'kesson_vfd',
           chosen_kesson: kessonEl ? kessonEl.value : 'kesson_m1',
           price_tier: document.getElementById('kesson_price_tier')?.value || 'dealer',
@@ -1797,7 +1799,7 @@ let currentOrderMode = 'materials';
     }
 
     function switchAdminSubTab(sub) {
-      ['prices', 'discounts', 'add', 'schemes', 'stock', 'backup'].forEach(k => {
+      ['prices', 'discounts', 'add', 'schemes', 'stock', 'dispatch', 'margin', 'backup'].forEach(k => {
         const btn = document.getElementById('admTabBtn_' + k);
         const sec = document.getElementById('admSec_' + k);
         if (btn) btn.classList.toggle('active', k === sub);
@@ -1809,6 +1811,11 @@ let currentOrderMode = 'materials';
       if (sub === 'stock') {
         loadAdminStockList();
         loadAdminRetentionStats();
+      }
+      if (sub === 'dispatch') loadAdminDispatchBoard();
+      if (sub === 'margin') {
+        loadAdminMarginReport();
+        loadAdminReferralsList();
       }
     }
 
@@ -3677,3 +3684,310 @@ let currentOrderMode = 'materials';
         }
       } catch (e) {}
     });
+
+
+    // =========================================================================
+    // V7: РЕФЕРАЛЬНЫЙ КОШЕЛЁК МОНТАЖНИКА, ШАХМАТКА РЕЙСОВ И КОНТРОЛЬ МАРЖИ
+    // =========================================================================
+    window.ACTIVE_PROMO_META = null;
+
+    async function applyOrderPromoCode() {
+      const inp = document.getElementById('orderPromoCodeInput');
+      const hint = document.getElementById('promoCodeStatusHint');
+      if (!inp || !hint) return;
+      const code = (inp.value || '').trim().toUpperCase();
+      if (!code) {
+        window.ACTIVE_PROMO_META = null;
+        hint.style.display = 'none';
+        return;
+      }
+      const uid = getCurrentTelegramUserId() || 0;
+      const phone = (document.getElementById('contactPhone')?.value || '').trim();
+      try {
+        const res = await fetch('/api/referral/validate_promo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ promo_code: code, user_id: uid, phone: phone }),
+        });
+        const data = await res.json();
+        hint.style.display = 'block';
+        if (data.valid) {
+          window.ACTIVE_PROMO_META = data;
+          hint.style.color = '#4ade80';
+          hint.innerHTML = `✅ Промокод <b>${data.promo_code}</b> активирован! Ваша скидка: <b>-${data.client_discount_pct}%</b>`;
+          if (typeof recalcAndRender === 'function') recalcAndRender();
+        } else {
+          window.ACTIVE_PROMO_META = null;
+          hint.style.color = '#fca5a5';
+          hint.innerHTML = `⚠️ ${data.message || 'Промокод недействителен'}`;
+        }
+      } catch (e) {
+        hint.style.display = 'block';
+        hint.style.color = '#fca5a5';
+        hint.innerText = 'Ошибка проверки промокода';
+      }
+    }
+
+    async function toggleInstallerWalletModal() {
+      const box = document.getElementById('installerWalletModal');
+      if (!box) return;
+      if (box.style.display === 'block') {
+        box.style.display = 'none';
+        return;
+      }
+      box.style.display = 'block';
+      box.innerHTML = '⏳ Загружаем данные бонусного кошелька...';
+      await loadInstallerWalletProfile();
+    }
+
+    async function loadInstallerWalletProfile() {
+      const box = document.getElementById('installerWalletModal');
+      if (!box) return;
+      const uid = getCurrentTelegramUserId() || 0;
+      const phone = (document.getElementById('contactPhone')?.value || '').trim();
+      try {
+        const res = await fetch(`/api/referral/profile?user_id=${uid}&phone=${encodeURIComponent(phone)}`);
+        const data = await res.json();
+        if (!data.activated) {
+          box.innerHTML = `
+            <div style="color:#cbd5e1; margin-bottom:8px; line-height:1.4;">
+              Станьте партнёром ПК «МИШКА»: делитесь своим промокодом с заказчиками — клиент получит скидку <b>3%</b>, а вам начислится <b>5% кэшбэка</b> бонусными рублями после оплаты заказа!
+            </div>
+            <button type="button" onclick="activateInstallerWallet()" style="width:100%; background:#eab308; border:none; color:#0f172a; border-radius:8px; padding:9px; font-weight:800; font-size:0.8rem; cursor:pointer;">
+              🚀 Активировать кошелёк и получить промокод
+            </button>`;
+          return;
+        }
+        const p = data.partner;
+        const txs = (data.transactions || []).slice(0, 6).map(t => {
+          const sign = t.amount_rub >= 0 ? '+' : '';
+          const col = t.amount_rub >= 0 ? '#4ade80' : '#fca5a5';
+          return `<div style="display:flex; justify-content:space-between; padding:3px 0; border-bottom:1px solid rgba(255,255,255,0.06); font-size:0.71rem;">
+            <span>${t.note || t.tx_type}</span>
+            <b style="color:${col};">${sign}${Number(t.amount_rub).toLocaleString('ru-RU')} ₽</b>
+          </div>`;
+        }).join('');
+
+        box.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+            <span style="color:#94a3b8;">Баланс кэшбэка:</span>
+            <strong style="color:#4ade80; font-size:1.05rem;">${Number(p.balance_rub || 0).toLocaleString('ru-RU')} ₽</strong>
+          </div>
+          <div style="background:#17212b; padding:7px 9px; border-radius:7px; margin-bottom:7px; display:flex; justify-content:space-between; align-items:center;">
+            <span>Ваш промокод: <b style="color:#fde047;">${p.promo_code}</b></span>
+            <button type="button" onclick="navigator.clipboard?.writeText('${p.referral_link || p.promo_code}'); alert('Ссылка скопирована!')" style="background:#2563eb; border:none; color:#fff; border-radius:6px; padding:4px 8px; font-size:0.71rem; cursor:pointer;">📋 Ссылка</button>
+          </div>
+          <div style="font-size:0.72rem; color:#94a3b8; margin-bottom:7px;">
+            Скидка клиенту: <b>${p.client_discount_pct}%</b> • Ваш кэшбэк: <b>${p.cashback_pct}%</b> • Заказов: <b>${p.referred_orders_count || 0}</b>
+          </div>
+          ${Number(p.balance_rub || 0) > 0 ? `
+            <div style="margin-bottom:7px;">
+              <label style="font-size:0.73rem; color:#fde047; margin-bottom:3px;">Списать бонусы на текущий заказ (до 50% от сметы):</label>
+              <input type="number" id="useWalletBonusInput" min="0" max="${p.balance_rub}" placeholder="Например: ${Math.min(5000, p.balance_rub)}" style="margin-bottom:0; padding:6px; font-size:0.78rem;">
+            </div>
+          ` : ''}
+          ${txs ? `<div style="margin-top:6px;"><div style="font-size:0.71rem; color:#94a3b8; margin-bottom:3px;">Последние операции:</div>${txs}</div>` : ''}
+        `;
+      } catch (e) {
+        box.innerHTML = `<div style="color:#fca5a5;">Ошибка загрузки кошелька: ${e.message}</div>`;
+      }
+    }
+
+    async function activateInstallerWallet() {
+      const uid = getCurrentTelegramUserId() || 0;
+      const phone = (document.getElementById('contactPhone')?.value || '').trim();
+      const name = (document.getElementById('contactName')?.value || '').trim();
+      const res = await fetch('/api/referral/activate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: uid, phone: phone, name: name }),
+      });
+      const data = await res.json();
+      if (data.status === 'ok') {
+        await loadInstallerWalletProfile();
+      } else {
+        alert(data.message || 'Не удалось активировать кошелёк');
+      }
+    }
+
+    // Автоподстановка ?ref=<CODE> из URL
+    window.addEventListener('DOMContentLoaded', () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const refCode = (params.get('ref') || '').trim().toUpperCase();
+        const inp = document.getElementById('orderPromoCodeInput');
+        if (refCode && inp) {
+          inp.value = refCode;
+          applyOrderPromoCode();
+        }
+      } catch (e) {}
+    });
+
+    // =========================================================================
+    // АДМИН: ШАХМАТКА РЕЙСОВ, КОНТРОЛЬ МАРЖИ И ПАРТНЁРЫ
+    // =========================================================================
+    async function loadAdminDispatchBoard() {
+      const uid = getEffectiveAdminId();
+      const dateFrom = document.getElementById('admDispatchDateFrom')?.value || '';
+      const unBox = document.getElementById('admDispatchUnscheduledBox');
+      const daysBox = document.getElementById('admDispatchDaysBox');
+      if (!daysBox) return;
+      daysBox.innerHTML = '⏳ Загрузка диспетчерской шахматки...';
+      try {
+        const res = await fetch(`/api/admin/dispatch/board?user_id=${uid}&date_from=${encodeURIComponent(dateFrom)}&days=7`);
+        const data = await res.json();
+        const unsched = data.unscheduled || [];
+        if (unBox) {
+          if (unsched.length > 0) {
+            unBox.innerHTML = `
+              <div style="background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.4); border-radius:8px; padding:8px;">
+                <div style="font-weight:700; color:#fde047; font-size:0.76rem; margin-bottom:4px;">⏳ Нераспределённые заказы (${unsched.length}):</div>
+                ${unsched.slice(0, 10).map(u => `
+                  <div onclick="document.getElementById('dispOrderIdInput').value='${u.order_id}';"
+                       style="display:flex; justify-content:space-between; padding:4px 6px; margin-bottom:3px; background:#0f172a; border-radius:6px; cursor:pointer; font-size:0.73rem;">
+                    <span><b>#${u.order_id}</b> ${u.client_name} • <span style="color:#93c5fd;">${u.highway_zone}</span></span>
+                    <span style="color:#4ade80;">Выбрать ➔</span>
+                  </div>
+                `).join('')}
+              </div>`;
+          } else {
+            unBox.innerHTML = '';
+          }
+        }
+
+        const days = data.days || [];
+        daysBox.innerHTML = days.map(d => {
+          const hintsHtml = (d.consolidation_hints || []).map(h =>
+            `<div style="background:rgba(34,197,94,0.16); color:#86efac; padding:4px 7px; border-radius:6px; margin-bottom:5px; font-weight:700; font-size:0.72rem;">${h}</div>`
+          ).join('');
+          const slotsHtml = (d.slots || []).length > 0
+            ? d.slots.map(s => `
+                <div style="background:#0f172a; border-left:3px solid #38bdf8; padding:6px 8px; border-radius:6px; margin-bottom:4px;">
+                  <div style="display:flex; justify-content:space-between; font-weight:700;">
+                    <span>#${s.order_id} • ${s.client_name}</span>
+                    <span style="color:#38bdf8;">${s.time_slot}</span>
+                  </div>
+                  <div style="color:#94a3b8; font-size:0.71rem;">
+                    🧭 ${s.highway_zone}${s.vehicle_or_crew ? ' • 🚛 ' + s.vehicle_or_crew : ''}${s.trip_group ? ' [' + s.trip_group + ']' : ''}
+                  </div>
+                </div>`).join('')
+            : '<div style="color:#64748b; font-size:0.72rem;">Рейсов пока нет</div>';
+          return `
+            <div style="background:#17212b; border:1px solid rgba(255,255,255,0.08); border-radius:8px; padding:8px; margin-bottom:7px;">
+              <div style="font-weight:800; color:#f8fafc; margin-bottom:5px;">📅 ${d.date} (${d.weekday}) — рейсов: ${(d.slots || []).length}</div>
+              ${hintsHtml}
+              ${slotsHtml}
+            </div>`;
+        }).join('');
+      } catch (e) {
+        daysBox.innerHTML = `<div style="color:#fca5a5;">Ошибка: ${e.message}</div>`;
+      }
+    }
+
+    async function saveDispatchSlotFromForm() {
+      const uid = getEffectiveAdminId();
+      const oid = (document.getElementById('dispOrderIdInput')?.value || '').trim();
+      const sDate = (document.getElementById('dispDateInput')?.value || '').trim();
+      if (!oid || !sDate) {
+        alert('Укажите номер заказа и дату выезда');
+        return;
+      }
+      const res = await fetch('/api/admin/dispatch/assign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: uid,
+          order_id: oid,
+          scheduled_date: sDate,
+          time_slot: document.getElementById('dispTimeSlotInput')?.value || '09:00-13:00',
+          vehicle_or_crew: document.getElementById('dispCrewInput')?.value || '',
+          trip_group: document.getElementById('dispTripGroupInput')?.value || '',
+        }),
+      });
+      const data = await res.json();
+      if (data.status === 'ok') {
+        document.getElementById('dispOrderIdInput').value = '';
+        loadAdminDispatchBoard();
+      } else {
+        alert(data.message || 'Ошибка назначения рейса');
+      }
+    }
+
+    async function loadAdminMarginReport() {
+      const uid = getEffectiveAdminId();
+      const box = document.getElementById('admMarginReportBox');
+      if (!box) return;
+      box.innerHTML = '⏳ Анализируем себестоимость и маржу...';
+      try {
+        const res = await fetch(`/api/admin/margins?user_id=${uid}`);
+        const data = await res.json();
+        const items = data.items || [];
+        if (!items.length) {
+          box.innerHTML = '<div style="color:#94a3b8; padding:6px 0;">Себестоимость ещё не заполнена. Скачайте прайс Excel (.xlsx) и заполните столбец <code>cost_price</code>.</div>';
+          return;
+        }
+        const summary = `<div style="margin-bottom:6px; font-weight:700;">Позиций с себестоимостью: ${data.tracked_count} • Ниже порога (${data.min_margin_pct}%): <span style="color:${data.low_margin_count > 0 ? '#f87171' : '#4ade80'};">${data.low_margin_count}</span></div>`;
+        box.innerHTML = summary + items.map(it => `
+          <div style="display:flex; justify-content:space-between; padding:5px 7px; margin-bottom:4px; border-radius:6px; background:${it.is_low ? 'rgba(239,68,68,0.16)' : '#0f172a'}; border:1px solid ${it.is_low ? 'rgba(239,68,68,0.45)' : 'rgba(255,255,255,0.06)'};">
+            <span>${it.name}</span>
+            <b style="color:${it.is_low ? '#fca5a5' : '#4ade80'}; white-space:nowrap;">${it.margin_pct}% (${Number(it.margin_rub).toLocaleString('ru-RU')} ₽)</b>
+          </div>
+        `).join('');
+      } catch (e) {
+        box.innerHTML = `<div style="color:#fca5a5;">Ошибка: ${e.message}</div>`;
+      }
+    }
+
+    async function loadAdminReferralsList() {
+      const uid = getEffectiveAdminId();
+      const box = document.getElementById('admReferralsListBox');
+      if (!box) return;
+      try {
+        const res = await fetch(`/api/admin/referrals?user_id=${uid}`);
+        const data = await res.json();
+        const partners = data.partners || [];
+        if (!partners.length) {
+          box.innerHTML = '<div style="color:#94a3b8; padding:4px 0;">Партнёров пока нет.</div>';
+          return;
+        }
+        box.innerHTML = partners.map(p => `
+          <div style="background:#0f172a; border:1px solid rgba(255,255,255,0.08); border-radius:7px; padding:6px 8px; margin-bottom:5px;">
+            <div style="display:flex; justify-content:space-between; font-weight:700;">
+              <span>${p.partner_name} (<code style="color:#fde047;">${p.promo_code}</code>)</span>
+              <span style="color:#4ade80;">${Number(p.balance_rub || 0).toLocaleString('ru-RU')} ₽</span>
+            </div>
+            <div style="font-size:0.7rem; color:#94a3b8;">ID: ${p.partner_id} • Кэшбэк: ${p.cashback_pct}% • Накоплено: ${Number(p.total_earned_rub || 0).toLocaleString('ru-RU')} ₽</div>
+          </div>
+        `).join('');
+      } catch (e) {
+        box.innerHTML = `<div style="color:#fca5a5;">Ошибка: ${e.message}</div>`;
+      }
+    }
+
+    async function saveAdminReferralPartner() {
+      const uid = getEffectiveAdminId();
+      const pid = (document.getElementById('admRefPartnerId')?.value || '').trim();
+      if (!pid) {
+        alert('Укажите ID партнёра');
+        return;
+      }
+      const res = await fetch('/api/admin/referrals/save', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: uid,
+          partner_id: pid,
+          promo_code: (document.getElementById('admRefPromoCode')?.value || '').trim(),
+          partner_name: (document.getElementById('admRefPartnerName')?.value || '').trim(),
+          cashback_pct: parseFloat(document.getElementById('admRefCashbackPct')?.value || '5') || 5,
+          adjust_balance_rub: parseFloat(document.getElementById('admRefAdjustRub')?.value || '0') || 0,
+        }),
+      });
+      const data = await res.json();
+      if (data.status === 'ok') {
+        document.getElementById('admRefAdjustRub').value = '';
+        loadAdminReferralsList();
+      } else {
+        alert(data.message || 'Ошибка сохранения партнёра');
+      }
+    }
