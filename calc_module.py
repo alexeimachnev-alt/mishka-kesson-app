@@ -848,6 +848,7 @@ def build_order_payload(data: dict):
         "status": "active",
         "payment_status": "unpaid",
         "works_agreed": False,
+        "warehouse_confirmed": False,
         "delivery_address": data.get("delivery_address"),
         "delivery_lat": data.get("delivery_lat"),
         "delivery_lon": data.get("delivery_lon"),
@@ -861,16 +862,30 @@ def build_order_payload(data: dict):
     sync_to_google_sheet(order_id, data, total_sum, items_list=items, modifier_pct=modifier_pct)
     persist_active_orders(order_id)
     try:
-        from stock_service import reserve_stock_for_order
-        reserve_stock_for_order(order_id, items)
-    except Exception as st_err:
-        print(f"[STOCK RESERVE WARN] {st_err}")
-    try:
         from retention_worker import clear_abandoned_cart
         clear_abandoned_cart(user_id=str(tg_uid), email=client_email, phone=client_phone)
     except Exception:
         pass
     return order_id, admin_header, client_header, total_sum
+
+
+def confirm_warehouse_reservation(order_id: str, manager_name: str = "") -> bool:
+    """Этап 1: кладовщик подтверждает заказ; резерв в SQLite (stock_service)."""
+    order, order_id = get_active_order(order_id)
+    if not order:
+        return False
+    if order.get("warehouse_confirmed"):
+        return True
+    order["warehouse_confirmed"] = True
+    order["warehouse_confirmed_by"] = manager_name
+    persist_active_orders(order_id)
+    try:
+        from stock_service import reserve_stock_for_order
+        reserve_stock_for_order(order_id, order.get("items") or [])
+    except Exception as st_err:
+        print(f"[STOCK RESERVE on confirm] {st_err}")
+    return True
+
 
 def make_warehouse_keyboard(order_id: str):
     order, order_id = get_active_order(order_id)
@@ -902,6 +917,18 @@ def make_warehouse_keyboard(order_id: str):
         if nav_url:
             nav_title = "🚗 Маршрут к объекту (Яндекс)" if (is_works_only or has_works) else "🚗 Маршрут доставки (Яндекс)"
             kb.add(types.InlineKeyboardButton(nav_title, url=nav_url))
+
+    if has_goods and not order.get("warehouse_confirmed"):
+        kb.add(
+            types.InlineKeyboardButton(
+                "📋 Подтвердить заказ на складе (резерв)",
+                callback_data=f"whconfirm_{order_id}",
+            )
+        )
+        kb.row(
+            types.InlineKeyboardButton("❌ Отменить", callback_data=f"cancel_{order_id}"),
+        )
+        return kb
 
     if order.get("status") == "cancelled":
         reason = order.get("cancel_reason", "")

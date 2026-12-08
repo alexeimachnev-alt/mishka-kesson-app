@@ -8,6 +8,7 @@ from telebot import types as tele_types
 from blueprints.shared import bot
 from calc_module import (
     build_order_payload,
+    confirm_warehouse_reservation,
     make_warehouse_keyboard,
     update_sheet_status,
     render_order_texts,
@@ -365,6 +366,42 @@ def _handle_callbacks_inner(call):
             pass
         return
 
+    if data.startswith("whconfirm_"):
+        raw_oid = data.split("_", 1)[1]
+        order, order_id = _get_or_recover_order(raw_oid, call.message)
+        if not order:
+            bot.answer_callback_query(call.id, "Заказ не найден")
+            return
+        manager_name = get_admin_name(call.from_user.id)
+        confirm_warehouse_reservation(order_id, manager_name)
+        order = get_active_order(order_id)[0]
+        new_kb = make_warehouse_keyboard(order_id)
+        try:
+            bot.edit_message_reply_markup(
+                chat_id=call.message.chat.id,
+                message_id=call.message.message_id,
+                reply_markup=new_kb,
+            )
+        except Exception:
+            pass
+        sync_order_telegram_keyboards(
+            order_id,
+            exclude_chat_id=call.message.chat.id,
+            exclude_message_id=call.message.message_id,
+        )
+        bot.answer_callback_query(call.id, f"Заказ #{order_id} принят на склад ✅")
+        client_id = order.get("client_id") if order else None
+        if client_id:
+            try:
+                bot.send_message(
+                    client_id,
+                    f"📦 <b>Заказ #{order_id}</b> подтверждён складом «МИШКА». Начинаем комплектацию.",
+                    parse_mode="HTML",
+                )
+            except Exception as e:
+                print(f"[ERR whconfirm client] {e}")
+        return
+
     if data.startswith("chk_"):
         try:
             rest = data[4:]
@@ -386,6 +423,9 @@ def _handle_callbacks_inner(call):
         items = order.get("items") or []
         if item_idx < 0 or item_idx >= len(items):
             bot.answer_callback_query(call.id, "Позиция не найдена в заказе")
+            return
+        if order.get("has_goods", True) and not order.get("warehouse_confirmed"):
+            bot.answer_callback_query(call.id, "Сначала подтвердите заказ на складе")
             return
 
         order["collected"][item_idx] = not order["collected"][item_idx]
