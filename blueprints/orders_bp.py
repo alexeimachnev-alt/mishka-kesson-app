@@ -48,6 +48,36 @@ from retention_worker import record_abandoned_cart, schedule_maintenance_reminde
 orders_bp = Blueprint("orders_bp", __name__)
 
 
+def _well_spec_items_from_data(data: dict):
+    from calc_well import get_well_items
+
+    items = get_well_items(data)
+    out = []
+    for it in items:
+        if float(it.get("qty", 0)) <= 0:
+            continue
+        out.append({
+            "item_key": it.get("item_key"),
+            "name": it.get("name"),
+            "price": float(it.get("price", 0)),
+            "qty": float(it.get("qty", 0)),
+            "unit": it.get("unit") or "шт",
+        })
+    total = round(sum(x["price"] * x["qty"] for x in out), 2)
+    return out, total
+
+
+@orders_bp.route("/api/well_spec", methods=["POST"])
+def api_well_spec():
+    """Состав и цены сметы кессона с сервера (Mini App)."""
+    data = request.json or {}
+    try:
+        items, total = _well_spec_items_from_data(data)
+        return jsonify({"status": "ok", "items": items, "total": total}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
 @orders_bp.route("/api/calc_well", methods=["POST"])
 @orders_bp.route("/api/calculate", methods=["POST"])
 def api_calculate():
@@ -57,7 +87,10 @@ def api_calculate():
         data = ensure_delivery_pricing_in_data(data)
     except Exception:
         pass
-    raw_items = get_items_for_order(data)
+    try:
+        raw_items = get_items_for_order(data)
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e), "items": []}), 500
     uid = data.get("user_id") or data.get("chat_id") or 0
     email = str(data.get("email") or "").strip().lower()
     phone = str(data.get("phone") or "").strip()

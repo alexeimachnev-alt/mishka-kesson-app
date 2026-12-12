@@ -1238,14 +1238,25 @@
           body.distance_2 = params.distance_2;
           body.distances = [params.distance, params.distance_2];
         }
-        const res = await fetch('/api/well_spec', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data.status !== 'ok' || !Array.isArray(data.items) || !data.items.length) return;
+        let data = null;
+        for (const url of ['/api/well_spec', '/api/calculate']) {
+          const calcBody = url === '/api/calculate'
+            ? { ...body, mode: 'well', force_recalc_goods: true }
+            : body;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(calcBody),
+          });
+          if (!res.ok) continue;
+          const parsed = await res.json();
+          const items = parsed.items;
+          if (Array.isArray(items) && items.length) {
+            data = parsed.status === 'ok' ? parsed : { status: 'ok', items };
+            break;
+          }
+        }
+        if (!data || !Array.isArray(data.items) || !data.items.length) return;
         currentItems = data.items.map(it => ({
           item_key: it.item_key,
           name: it.name,
