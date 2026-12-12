@@ -172,6 +172,9 @@ KESSON_MODELS = {
     "kesson_long": {"name": "Кессон Мишка 1 - Long (2500х1050)", "price": 55200.00, "dealer_price": 55200.00, "retail_price": 92000.00},
 }
 
+# Кессон с ЧП — только компактные баки 8 и 24 л
+VFD_TANK_KEYS = frozenset({"tank_8bw", "tank_24"})
+
 TANK_CATALOG = {
     "tank_8bw": {"name": "Гидроаккумулятор 8л BELAMOS 8BW (подвесной)", "price": 1184},
     "tank_24": {"name": "Гидроаккумулятор 24л BELAMOS 24СТ2 синий", "price": 1908},

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-from constants import PRICES, KESSON_MODELS, TANK_CATALOG, PUMP_CATALOG, round_length_custom
+from constants import PRICES, KESSON_MODELS, TANK_CATALOG, PUMP_CATALOG, VFD_TANK_KEYS, round_length_custom
 
 def get_well_items(data):
     raw_depth = float(data.get("depth", 40))
@@ -24,6 +24,10 @@ def get_well_items(data):
     price_tier = data.get("price_tier", "dealer")  # 'dealer' (скидка 40%) или 'retail' (розница)
     equip_type = data.get("equip_type", "kesson_vfd")
     chosen_tank_key = str(data.get("chosen_tank", "tank_100vt"))
+    if equip_type == "kesson_vfd" and chosen_tank_key not in VFD_TANK_KEYS:
+        chosen_tank_key = "tank_24"
+    elif equip_type == "kesson_ga" and chosen_tank_key in VFD_TANK_KEYS:
+        chosen_tank_key = "tank_100vt"
     chosen_pump_key = str(data.get("chosen_pump", "pump_none"))
     include_heat_cable = bool(data.get("include_heat_cable", False))
     heat_cable_len = float(data.get("heat_cable_length", 3 * len(rounded_dists)))

@@ -380,6 +380,55 @@ let currentOrderMode = 'materials';
     };
 
     let showFullSchemeDetails = true;
+    const VFD_TANK_KEYS = new Set(['tank_8bw', 'tank_24']);
+
+    function tankOptionHtml(code, t, selectedCode) {
+      const pr = parseFloat(t.price || 0);
+      const sel = (code === selectedCode) ? ' selected' : '';
+      const nm = String(t.name || code).replace(/"/g, '&quot;');
+      const tLabel = `${t.name} — ${pr.toLocaleString('ru-RU')} ₽`;
+      return `<option value="${code}" data-price="${pr}" data-name="${nm}"${sel}>${tLabel}</option>`;
+    }
+
+    function rebuildTankSelectForEquipType(equip_type) {
+      const tSel = document.getElementById('chosen_tank');
+      if (!tSel) return;
+      const catalog = window.SERVER_CONFIG?.tank_catalog;
+      let prevVal = tSel.value || 'tank_24';
+      const allKeys = catalog
+        ? Object.keys(catalog)
+        : Array.from(tSel.options).map(o => o.value);
+      let allowed = allKeys;
+      if (equip_type === 'kesson_vfd') {
+        allowed = allKeys.filter(k => VFD_TANK_KEYS.has(k));
+        if (!allowed.length) allowed = ['tank_8bw', 'tank_24'];
+        if (!VFD_TANK_KEYS.has(prevVal)) prevVal = 'tank_24';
+      } else if (equip_type === 'kesson_ga') {
+        allowed = allKeys.filter(k => !VFD_TANK_KEYS.has(k));
+        if (!allowed.length) allowed = allKeys.filter(k => k !== 'tank_8bw' && k !== 'tank_24');
+        if (VFD_TANK_KEYS.has(prevVal)) prevVal = 'tank_100vt';
+      }
+      let tHtml = '';
+      allowed.forEach(code => {
+        if (catalog && catalog[code]) {
+          tHtml += tankOptionHtml(code, catalog[code], prevVal);
+        } else {
+          const opt = Array.from(tSel.options).find(o => o.value === code);
+          if (!opt) return;
+          const pr = opt.getAttribute('data-price') || '0';
+          const nm = (opt.getAttribute('data-name') || opt.text).replace(/"/g, '&quot;');
+          const sel = (code === prevVal) ? ' selected' : '';
+          tHtml += `<option value="${code}" data-price="${pr}" data-name="${nm}"${sel}>${opt.text}</option>`;
+        }
+      });
+      if (tHtml) tSel.innerHTML = tHtml;
+    }
+
+    function onEquipTypeChanged() {
+      const equip_type = document.getElementById('equip_type')?.value || 'kesson_vfd';
+      rebuildTankSelectForEquipType(equip_type);
+      calcWell();
+    }
 
     function toggleSchemeDetails() {
       showFullSchemeDetails = !showFullSchemeDetails;
@@ -1872,21 +1921,9 @@ let currentOrderMode = 'materials';
         }
       }
 
-      // 4. Обновляем список Гидробаков
+      // 4. Гидробаки: полный каталог в конфиге, в UI — фильтр для ЧП / гидробака
       if (cfg.tank_catalog) {
-        const tSel = document.getElementById('chosen_tank');
-        if (tSel) {
-          const prevVal = tSel.value || 'tank_100vt';
-          let tHtml = '';
-          Object.keys(cfg.tank_catalog).forEach(code => {
-            const t = cfg.tank_catalog[code];
-            const pr = parseFloat(t.price || 0);
-            const sel = (code === prevVal) ? ' selected' : '';
-            const tLabel = `${t.name} — ${pr.toLocaleString('ru-RU')} ₽`;
-            tHtml += `<option value="${code}" data-price="${pr}" data-name="${t.name.replace(/"/g, '&quot;')}"${sel}>${tLabel}</option>`;
-          });
-          if (tHtml) tSel.innerHTML = tHtml;
-        }
+        rebuildTankSelectForEquipType(document.getElementById('equip_type')?.value || 'kesson_vfd');
       }
 
       // 5. Обновляем список Доп. товаров со склада
@@ -2421,6 +2458,8 @@ let currentOrderMode = 'materials';
     }
 
     function applyServicesConfig() {
+      if (!window.SERVER_CONFIG) window.SERVER_CONFIG = buildDefaultConfigFromDOM();
+      rebuildTankSelectForEquipType(document.getElementById('equip_type')?.value || 'kesson_vfd');
       calcWell(true);
       loadServerConfigAndInit();
     }
