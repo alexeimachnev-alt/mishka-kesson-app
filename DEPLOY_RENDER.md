@@ -37,6 +37,16 @@ git push origin main
 
 Либо из основной папки проекта после merge в `main`.
 
+## Какой файл смотреть в GitHub
+
+| Файл | Назначение |
+|------|------------|
+| **`templates/app.html`** | **Telegram Mini App** (смета, цены на экране) — главный |
+| `app.html` в корне | Копия для удобства; должна совпадать с `templates/` |
+| `static/js/app_bundle.js` | Не подключается к `/app`; синхронизирован для IDE |
+
+Сборки УТ-435: `well_bundle_items.py`, `calc_well.py`, `constants.py` (`WAREHOUSE_BASELINE_REVISION`).
+
 ## Проверка
 
 ```bash

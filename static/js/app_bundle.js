@@ -535,8 +535,8 @@ let currentOrderMode = 'materials';
       const selectedOpt = kessonSelect.options[kessonSelect.selectedIndex];
       const kessonKey = kessonSelect.value;
       const priceTier = document.getElementById('kesson_price_tier')?.value || 'dealer';
-      const dealerPrice = parseFloat(selectedOpt.getAttribute('data-dealer') || '40800');
-      const retailPrice = parseFloat(selectedOpt.getAttribute('data-retail') || '68000');
+      const dealerPrice = parseFloat(selectedOpt.getAttribute('data-dealer') || '42320');
+      const retailPrice = parseFloat(selectedOpt.getAttribute('data-retail') || '70533');
       const baseKessonName = selectedOpt.getAttribute('data-name') || selectedOpt.text.split(' — ')[0];
       const kessonPrice = (priceTier === 'retail') ? retailPrice : dealerPrice;
       const tierBadge = (priceTier === 'retail') ? `Розн. ${retailPrice.toLocaleString('ru-RU')} ₽` : `Дилер ${dealerPrice.toLocaleString('ru-RU')} ₽ (Розн. ${retailPrice.toLocaleString('ru-RU')} ₽)`;
@@ -558,19 +558,11 @@ let currentOrderMode = 'materials';
 
       const tankSelect = document.getElementById('chosen_tank');
       const tankKey = tankSelect.value;
-      const tankOpt = tankSelect.options[tankSelect.selectedIndex];
-      const tankName = tankOpt.getAttribute('data-name') || tankOpt.text.split(' — ')[0];
-      const tankPriceAttr = tankOpt.getAttribute('data-price');
-      const tankPriceText = tankOpt.text.split(' — ')[1];
-      let tankPrice = 0;
-      if (tankPriceAttr !== null && tankPriceAttr !== '') {
-        tankPrice = parseFloat(tankPriceAttr);
-      } else if (tankKey && window.SERVER_CONFIG?.tank_catalog?.[tankKey]?.price != null) {
-        tankPrice = parseFloat(window.SERVER_CONFIG.tank_catalog[tankKey].price);
-      } else if (tankPriceText) {
-        tankPrice = parseRublesFromUiText(tankPriceText);
-      }
-      if (!Number.isFinite(tankPrice)) tankPrice = 0;
+      const tankName = tankSelect.options[tankSelect.selectedIndex].getAttribute('data-name')
+        || tankSelect.options[tankSelect.selectedIndex].text.split(' — ')[0];
+      const tankPriceAttr = tankSelect.options[tankSelect.selectedIndex].getAttribute('data-price');
+      const tankPriceText = tankSelect.options[tankSelect.selectedIndex].text.split(' — ')[1];
+      const tankPrice = tankPriceAttr ? parseFloat(tankPriceAttr) : (tankPriceText ? parseFloat(tankPriceText.replace(/[^0-9.]/g, '')) : 0);
 
       const isVFD = (equip_type === 'kesson_vfd');
       currentItems = [];
@@ -587,34 +579,32 @@ let currentOrderMode = 'materials';
           currentItems.push({ item_key: 'cover_adapter', name: 'Крышка скважины Джилекс КС 110-133', price: 3351.60, qty: 1, unit: 'шт' });
           currentItems.push({ item_key: 'pnd_coupling_32_1_hp', name: 'Муфта ПНД 32x1" HP Unidelta', price: 263.84, qty: 4 + (housesCount - 1), unit: 'шт' });
           currentItems.push({ item_key: tankKey, name: tankName + ' (в дом)', price: tankPrice, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'pressure_switch', name: 'Реле давления AQUARIO PS-5-2 (вращ. гайка) Акварио', price: 782.40, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'manometer', name: 'Манометр радиальный 0-10 бар D53мм 1/4', price: 181.31, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'hose_giant_1_80cm', name: 'Подводка для воды угловая 1" 80см г/г ГИГАНТ', price: 761.93, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'valve_brass_1', name: 'Кран шаровой Вн/Нр (бабочка) 1"', price: 874.43, qty: housesCount, unit: 'шт' });
+          currentItems.push({ item_key: 'pressure_switch', name: 'Реле давления AQUARIO PS-5-2 (вращ.гайка) Акварио', price: 913, qty: 1, unit: 'шт' });
+          currentItems.push({ item_key: 'manometer', name: 'Манометр радиальный 0-10 бар Ø53мм (верт., корпус пластик, присоед. латунь 1/4")', price: 202, qty: 1, unit: 'шт' });
+          currentItems.push({ item_key: 'hose_giant_1_80cm', name: 'Подводка для воды угловая 1" 80см г/г ГИГАНТ', price: 864, qty: 1, unit: 'шт' });
+          currentItems.push({ item_key: 'valve_brass_1', name: 'Кран шаровой Вн/Нр (бабочка) 1"', price: 850, qty: housesCount, unit: 'шт' });
           currentItems.push({ item_key: 'brass_tee_1_bbb', name: 'Тройник для труб с внутренней резьбой ВВВ 1" латунь Millenium', price: 640.17, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'brass_tee_1_2_bbb', name: 'Тройник ВВВ 1/2" (латунь)', price: 192.42, qty: 1, unit: 'шт' });
+          currentItems.push({ item_key: 'brass_tee_1_2_bbb', name: 'Тройник ВВВ 1/2" (латунь)', price: 269, qty: 1, unit: 'шт' });
           currentItems.push({ item_key: 'brass_nipple_1', name: 'Ниппель НН 1" (латунь)', price: 196.76, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'brass_bushing_1_2_1_4', name: 'Футорка НВ 1/2"x1/4" (латунь)', price: 75.23, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'brass_nipple_1_2', name: 'Ниппель НН 1/2" (латунь)', price: 70.88, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'brass_nipple_1_2_1_4', name: 'Ниппель перех. НН 1/2"x1/4" (латунь)', price: 70.88, qty: 1, unit: 'шт' });
+          currentItems.push({ item_key: 'brass_bushing_1_2_1_4', name: 'Футорка НВ 1/2"x1/4" (латунь)', price: 137, qty: 1, unit: 'шт' });
+          currentItems.push({ item_key: 'brass_nipple_1_2', name: 'Ниппель НН 1/2" (латунь)', price: 131, qty: 1, unit: 'шт' });
+          currentItems.push({ item_key: 'brass_nipple_1_2_1_4', name: 'Ниппель перех. НН 1/2"x1/4" (латунь)', price: 131, qty: 1, unit: 'шт' });
 
-          // 4. Незамерзающее оборудование для Скважинного адаптера
           if (includeAdapterHydrants) {
               currentItems.push({ item_key: 'hydrant_gdr_1900', name: 'Гидрант незамерзающий GDR " 1900 мм Беламос', price: 5902.80, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'tap_non_freezing_tim', name: 'Кран незамерзающий, 2.2м Гидрант W-HF0122 TIM', price: 7381.20, qty: 1, unit: 'шт' });
           }
 
-          currentItems.push({ item_key: 'check_valve_1', name: 'Обратный клапан с металлическим седлом 1" г/ш Millennium', price: 750.00, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'cable_clamp_4mm', name: 'Зажим для троса, AISI 316 (А4), 4мм', price: 40.80, qty: 4, unit: 'шт' });
-          currentItems.push({ item_key: 'rope_3mm_304', name: 'Трос нержавеющая сталь 7x7 AISI 304, 3мм', price: 19.20, qty: depth, unit: 'м' });
-          currentItems.push({ item_key: 'pipe_pnd_32', name: 'Труба ПНД 32х3,0 SDR 11 (PN 16) бух.250м (синяя)', price: 78.00, qty: totalPipePnd32, unit: 'м' });
-          currentItems.push({ item_key: 'pipe_pnd_20', name: 'Труба ПНД 20x2,0 SDR 11 (под кабель)', price: 42.54, qty: distance, unit: 'м' });
+          currentItems.push({ item_key: 'check_valve_1', name: 'Обратный клапан с металлическим седлом 1" г/ш Millennium', price: 1082, qty: 1, unit: 'шт' });
+          currentItems.push({ item_key: 'cable_clamp_4mm', name: 'Зажим для троса, AISI 316 (А4), 4мм', price: 50, qty: 4, unit: 'шт' });
+          currentItems.push({ item_key: 'rope_3mm_304', name: 'Трос нержавеющая сталь 7х7 AISI 304, 3мм', price: 22, qty: depth, unit: 'м' });
+          currentItems.push({ item_key: 'pipe_pnd_32', name: 'Труба ПНД 32х3,0 SDR 11 (PN 16) бух. 250м (синяя)', price: 83, qty: totalPipePnd32, unit: 'м' });
+          currentItems.push({ item_key: 'pipe_pnd_20', name: 'Труба ПНД 20х2,0 SDR 11 (PN 16) бух. 500 м (синяя)', price: 36, qty: distance, unit: 'м' });
           currentItems.push({ item_key: 'cable_pvs_3x2_5', name: 'Кабель ПВС 3х2,5 белый гибкий', price: 84.89, qty: distance, unit: 'м' });
-          currentItems.push({ item_key: 'pnd_coupling_32_32', name: 'Муфта ПНД 32x32 Unidelta', price: 472.60, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'pnd_reduct_32_20', name: 'Муфта ПНД редукц. 32х20 Unidelta', price: 435.20, qty: reductQty, unit: 'шт' });
+          currentItems.push({ item_key: 'pnd_coupling_32_32', name: 'Муфта ПНД 32x32 Unidelta', price: 417, qty: 1, unit: 'шт' });
+          currentItems.push({ item_key: 'pnd_reduct_32_20', name: 'Муфта ПНД редукц. 32х20 Unidelta', price: 384, qty: reductQty, unit: 'шт' });
       } else {
           const inletCount = (housesCount === 2) ? 2 : 1;
-          const nrCouplingQty = 2 * inletCount;
           const valveBrassQty = inletCount;
 
           currentItems.push({ item_key: kessonKey, name: kessonName, price: kessonPrice, qty: 1, unit: 'шт' });
@@ -622,26 +612,50 @@ let currentOrderMode = 'materials';
               currentItems.push({ item_key: 'sgon_32_extruder', name: 'Сгон 32 мм (экструдерная пайка) [Дилер: По согласованию / Розн. 380 ₽]', price: 380.00, qty: sgon32Qty, unit: 'шт' });
           }
           currentItems.push({ item_key: 'pipe_ppr_32', name: 'Труба полипропиленовая 32х5,4мм PN20 (цвет белый)', price: 162, qty: 4, unit: 'м' });
-          currentItems.push({ item_key: 'ppr_elbow_90_32', name: 'Отвод 90° PP-R Millennium 32мм (цвет белый)', price: 76, qty: 4, unit: 'шт' });
-          currentItems.push({ item_key: 'ppr_elbow_45_32', name: 'Отвод 45° PP-R Millennium 32мм (цвет белый)', price: 71, qty: 4, unit: 'шт' });
-          currentItems.push({ item_key: 'ppr_plug_32', name: 'Заглушка PP-R Millennium 32мм (цвет белый)', price: 65, qty: 3, unit: 'шт' });
-          currentItems.push({ item_key: 'valve_ppr_32', name: 'Кран шаровой PP-R VALFEX OPTIMA 32мм (цвет белый)', price: 160, qty: 4, unit: 'шт' });
-          currentItems.push({ item_key: 'valve_watering_1_2', name: 'Кран шаровый VALFEX 1/2" водоразборный, ручка рычаг, с носиком под шланг', price: 466, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'ppr_tee_32', name: 'Тройник PP-R Millennium 32мм (цвет белый)', price: 82, qty: 3, unit: 'шт' });
-          currentItems.push({ item_key: 'ppr_coupling_32', name: 'Муфта PP-R Millennium 32мм (цвет белый)', price: 67, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'ppr_comb_elbow_32_1_2_bp', name: 'Отвод комб. с внутренней резьбой 90° PP-R Millennium 32-1/2" (цвет белый)', price: 170, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'ppr_comb_elbow_32_1_2_hp', name: 'Отвод комб. с наружной резьбой 90° PP-R Millennium 32-1/2" (цвет белый)', price: 152, qty: 1, unit: 'шт' });
 
           if (isVFD) {
+              currentItems.push({ item_key: 'ppr_elbow_90_32', name: 'Отвод 90° PP-R Millennium 32мм (цвет белый)', price: 76, qty: 4, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_elbow_45_32', name: 'Отвод 45° PP-R Millennium 32мм (цвет белый)', price: 71, qty: 4, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_plug_32', name: 'Заглушка PP-R Millennium 32мм (цвет белый)', price: 65, qty: 3, unit: 'шт' });
+              currentItems.push({ item_key: 'valve_ppr_32', name: 'Кран шаровой PP-R VALFEX OPTIMA 32мм (цвет белый)', price: 160, qty: 4, unit: 'шт' });
+              currentItems.push({ item_key: 'valve_watering_1_2', name: 'Кран шаровый VALFEX 1/2" водоразборный, ручка рычаг, с носиком под шланг', price: 466, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_tee_32', name: 'Тройник PP-R Millennium 32мм (цвет белый)', price: 82, qty: 3, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_coupling_32', name: 'Муфта PP-R Millennium 32мм (цвет белый)', price: 67, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_comb_elbow_32_1_2_bp', name: 'Отвод комб. с внутренней резьбой 90° PP-R Millennium 32-1/2" (цвет белый)', price: 170, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_comb_elbow_32_1_2_hp', name: 'Отвод комб. с наружной резьбой 90° PP-R Millennium 32-1/2" (цвет белый)', price: 152, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'hose_straight_1_2_60cm', name: 'Подводка для воды прямая 1/2" 60см г/г', price: 83, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'brass_bushing_1_2_1_4', name: 'Футорка НВ 1/2"x1/4" (латунь)', price: 137, qty: 1, unit: 'шт' });
-              currentItems.push({ item_key: 'vfd_fil10', name: 'Частотный преобразователь FIL-10 2.2KW 220V', price: 8513, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'pipe_pnd_20', name: 'Труба ПНД 20х2,0 SDR 11 (PN 16) бух. 500 м (синяя)', price: 36, qty: distance, unit: 'м' });
+              currentItems.push({ item_key: 'pnd_coupling_32_32', name: 'Муфта ПНД 32x32 Unidelta', price: 417, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'pnd_reduct_32_20', name: 'Муфта ПНД редукц. 32х20 Unidelta', price: 384, qty: reductQty, unit: 'шт' });
+              for (let _in = 0; _in < inletCount; _in++) {
+                  currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: 1, unit: 'шт' });
+                  currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: 1, unit: 'шт' });
+              }
+              currentItems.push({ item_key: 'valve_brass_1', name: 'Кран шаровой Вн/Нр (бабочка) 1"', price: 850, qty: valveBrassQty, unit: 'шт' });
+              currentItems.push({ item_key: 'check_valve_1', name: 'Обратный клапан с металлическим седлом 1" г/ш Millennium', price: 1082, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'well_head_osp', name: 'Оголовок для скважины Джилекс ОСП 110-133/32', price: 1840, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'pnd_elbow_32_32', name: 'Угол ПНД 32x32 Unidelta', price: 413, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'cable_clamp_4mm', name: 'Зажим для троса, AISI 316 (А4), 4мм', price: 50, qty: 4, unit: 'шт' });
+              currentItems.push({ item_key: 'rope_3mm_304', name: 'Трос нержавеющая сталь 7х7 AISI 304, 3мм', price: 22, qty: depth, unit: 'м' });
+              currentItems.push({ item_key: 'pipe_pnd_32', name: 'Труба ПНД 32х3,0 SDR 11 (PN 16) бух. 250м (синяя)', price: 83, qty: totalPipePnd32, unit: 'м' });
+              currentItems.push({ item_key: 'plug_16a', name: 'Вилка электрическая прямая с заземлением белая 16А 250В', price: 124, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'ppr_trans_tee_32_1_2_bp', name: 'Тройник переходной комб. с внутренней резьбой PP-R Millennium 32x1/2"x32 (цвет белый)', price: 146, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'ppr_trans_tee_32_1_bp', name: 'Тройник переходной комб. с внутренней резьбой PP-R Millennium 32x1"x32 (цвет белый)', price: 289, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'vfd_fil10', name: 'Частотный преобразователь FIL-10 2.2KW 220V', price: 8513, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: tankKey, name: tankName, price: tankPrice, qty: 1, unit: 'шт' });
           } else {
               currentItems.push({ item_key: tankKey, name: tankName, price: tankPrice, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_elbow_90_32', name: 'Отвод 90° PP-R Millennium 32мм (цвет белый)', price: 76, qty: 4, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_elbow_45_32', name: 'Отвод 45° PP-R Millennium 32мм (цвет белый)', price: 71, qty: 4, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_plug_32', name: 'Заглушка PP-R Millennium 32мм (цвет белый)', price: 65, qty: 3, unit: 'шт' });
+              currentItems.push({ item_key: 'valve_ppr_32', name: 'Кран шаровой PP-R VALFEX OPTIMA 32мм (цвет белый)', price: 160, qty: 4, unit: 'шт' });
+              currentItems.push({ item_key: 'valve_watering_1_2', name: 'Кран шаровый VALFEX 1/2" водоразборный, ручка рычаг, с носиком под шланг', price: 466, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'ppr_trans_tee_32_1_hp', name: 'Тройник переходной комб. с наружной резьбой PP-R Millennium 32x1"x32 (цвет белый)', price: 220, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_tee_32', name: 'Тройник PP-R Millennium 32мм (цвет белый)', price: 82, qty: 3, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_coupling_32', name: 'Муфта PP-R Millennium 32мм (цвет белый)', price: 67, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_comb_elbow_32_1_2_bp', name: 'Отвод комб. с внутренней резьбой 90° PP-R Millennium 32-1/2" (цвет белый)', price: 170, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'ppr_comb_elbow_32_1_2_hp', name: 'Отвод комб. с наружной резьбой 90° PP-R Millennium 32-1/2" (цвет белый)', price: 152, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'hose_giant_1_80cm', name: 'Подводка для воды угловая 1" 80см г/г ГИГАНТ', price: 864, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'hose_straight_1_2_60cm', name: 'Подводка для воды прямая 1/2" 60см г/г', price: 83, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'pressure_switch', name: 'Реле давления AQUARIO PS-5-2 (вращ.гайка) Акварио', price: 913, qty: 1, unit: 'шт' });
@@ -651,23 +665,24 @@ let currentOrderMode = 'materials';
               currentItems.push({ item_key: 'brass_nipple_1_2_1_4', name: 'Ниппель перех. НН 1/2"x1/4" (латунь)', price: 131, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'brass_bushing_1_2_1_4', name: 'Футорка НВ 1/2"x1/4" (латунь)', price: 137, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'brass_nipple_1_2', name: 'Ниппель НН 1/2" (латунь)', price: 131, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'pipe_pnd_20', name: 'Труба ПНД 20х2,0 SDR 11 (PN 16) бух. 500 м (синяя)', price: 36, qty: distance, unit: 'м' });
+              currentItems.push({ item_key: 'pnd_coupling_32_32', name: 'Муфта ПНД 32x32 Unidelta', price: 417, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'pnd_reduct_32_20', name: 'Муфта ПНД редукц. 32х20 Unidelta', price: 384, qty: reductQty, unit: 'шт' });
+              for (let _in = 0; _in < inletCount; _in++) {
+                  currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: 1, unit: 'шт' });
+                  currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: 1, unit: 'шт' });
+              }
+              currentItems.push({ item_key: 'valve_brass_1', name: 'Кран шаровой Вн/Нр (бабочка) 1"', price: 850, qty: valveBrassQty, unit: 'шт' });
+              currentItems.push({ item_key: 'check_valve_1', name: 'Обратный клапан с металлическим седлом 1" г/ш Millennium', price: 1082, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'well_head_osp', name: 'Оголовок для скважины Джилекс ОСП 110-133/32', price: 1840, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'pnd_elbow_32_32', name: 'Угол ПНД 32x32 Unidelta', price: 413, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'cable_clamp_4mm', name: 'Зажим для троса, AISI 316 (А4), 4мм', price: 50, qty: 4, unit: 'шт' });
+              currentItems.push({ item_key: 'rope_3mm_304', name: 'Трос нержавеющая сталь 7х7 AISI 304, 3мм', price: 22, qty: depth, unit: 'м' });
+              currentItems.push({ item_key: 'pipe_pnd_32', name: 'Труба ПНД 32х3,0 SDR 11 (PN 16) бух. 250м (синяя)', price: 83, qty: totalPipePnd32, unit: 'м' });
+              currentItems.push({ item_key: 'plug_16a', name: 'Вилка электрическая прямая с заземлением белая 16А 250В', price: 124, qty: 1, unit: 'шт' });
           }
-
-          currentItems.push({ item_key: 'check_valve_1', name: 'Обратный клапан с металлическим седлом 1" г/ш Millennium', price: 1082, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'well_head_osp', name: 'Оголовок для скважины Джилекс ОСП 110-133/32', price: 1840, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'pnd_elbow_32_32', name: 'Угол ПНД 32x32 Unidelta', price: 413, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'cable_clamp_4mm', name: 'Зажим для троса, AISI 316 (А4), 4мм', price: 50, qty: 4, unit: 'шт' });
-          currentItems.push({ item_key: 'plug_16a', name: 'Вилка электрическая прямая с заземлением белая 16А 250В', price: 124, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'rope_3mm_304', name: 'Трос нержавеющая сталь 7х7 AISI 304, 3мм', price: 22, qty: depth, unit: 'м' });
-          currentItems.push({ item_key: 'pipe_pnd_32', name: 'Труба ПНД 32х3,0 SDR 11 (PN 16) бух. 250м (синяя)', price: 83, qty: totalPipePnd32, unit: 'м' });
-          currentItems.push({ item_key: 'pnd_coupling_32_32', name: 'Муфта ПНД 32x32 Unidelta', price: 417, qty: 1, unit: 'шт' });
-          currentItems.push({ item_key: 'pnd_reduct_32_20', name: 'Муфта ПНД редукц. 32х20 Unidelta', price: 384, qty: reductQty, unit: 'шт' });
-          currentItems.push({ item_key: 'pipe_pnd_20', name: 'Труба ПНД 20х2,0 SDR 11 (PN 16) бух. 500 м (синяя)', price: 36, qty: distance, unit: 'м' });
-          currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: nrCouplingQty, unit: 'шт' });
-          currentItems.push({ item_key: 'valve_brass_1', name: 'Кран шаровой Вн/Нр (бабочка) 1"', price: 850, qty: valveBrassQty, unit: 'шт' });
       }
 
-      // 2. При выборе 2 домов автоматически добавляем Тройник компрессионный ПНД 32х32х32
       if (housesCount === 2) {
           currentItems.push({
               item_key: 'pnd_tee_32',
@@ -678,7 +693,6 @@ let currentOrderMode = 'materials';
           });
       }
 
-      // 3. При выборе греющего кабеля в обязательном порядке добавляем Монтажный набор (1400 ₽)
       if (includeHeatCable && heatCableLen > 0) {
           currentItems.push({
               item_key: 'heat_cable',
@@ -696,14 +710,21 @@ let currentOrderMode = 'materials';
           });
       }
 
-      // Применяем актуальные цены из админ-конфига (SERVER_CONFIG.prices) и добавляем новые позиции из CUSTOM_BUNDLE_ITEMS
       if (window.SERVER_CONFIG) {
         if (window.SERVER_CONFIG.prices) {
           currentItems.forEach(it => {
-            if (it.item_key && !(it.item_key.startsWith('kesson_')) && window.SERVER_CONFIG.prices[it.item_key] !== undefined) {
+            if (it.item_key && window.SERVER_CONFIG.prices[it.item_key] !== undefined) {
               it.price = parseFloat(window.SERVER_CONFIG.prices[it.item_key]);
             }
           });
+        }
+        if (window.SERVER_CONFIG.kesson_models && window.SERVER_CONFIG.kesson_models[kessonKey]) {
+          const km = window.SERVER_CONFIG.kesson_models[kessonKey];
+          const dp = parseFloat(km.dealer_price ?? km.price ?? kessonPrice);
+          const rp = parseFloat(km.retail_price ?? retailPrice);
+          const usePrice = (priceTier === 'retail') ? rp : dp;
+          const kit = currentItems.find(x => x.item_key === kessonKey);
+          if (kit) kit.price = usePrice;
         }
         if (Array.isArray(window.SERVER_CONFIG.custom_bundle_items)) {
           window.SERVER_CONFIG.custom_bundle_items.forEach(cb => {
@@ -721,7 +742,6 @@ let currentOrderMode = 'materials';
       }
 
       recalcAndRender();
-      try { runWellSmartChecks(); } catch(e) {}
     }
 
     function ensureMandatoryHeatCableKit() {
