@@ -63,7 +63,7 @@ def well_line(item_key, qty, unit=None, name=None, price=None):
 
 
 def kesson_ppr_core_lines():
-    """Общий полипропилен для обеих сборок кессона."""
+    """Общий полипропилен для сборки кессона с ЧП (бак после блока PPR)."""
     return [
         ("pipe_ppr_32", 4, "м"),
         ("ppr_elbow_90_32", 4, "шт"),
@@ -78,9 +78,19 @@ def kesson_ppr_core_lines():
     ]
 
 
-def kesson_ga_specific_lines():
+def kesson_ga_ppr_after_tank_lines():
+    """ППР и автоматика внутри кессона — порядок как в УТ-435 «Кессон с гидробаком»."""
     return [
+        ("ppr_elbow_90_32", 4, "шт"),
+        ("ppr_elbow_45_32", 4, "шт"),
+        ("ppr_plug_32", 3, "шт"),
+        ("valve_ppr_32", 4, "шт"),
+        ("valve_watering_1_2", 1, "шт"),
         ("ppr_trans_tee_32_1_hp", 1, "шт"),
+        ("ppr_tee_32", 3, "шт"),
+        ("ppr_coupling_32", 1, "шт"),
+        ("ppr_comb_elbow_32_1_2_bp", 1, "шт"),
+        ("ppr_comb_elbow_32_1_2_hp", 1, "шт"),
         ("hose_giant_1_80cm", 1, "шт"),
         ("hose_straight_1_2_60cm", 1, "шт"),
         ("pressure_switch", 1, "шт"),
@@ -91,6 +101,30 @@ def kesson_ga_specific_lines():
         ("brass_bushing_1_2_1_4", 1, "шт"),
         ("brass_nipple_1_2", 1, "шт"),
     ]
+
+
+def kesson_ga_specific_lines():
+    """Совместимость: весь блок после трубы ППР (без трубы и без бака)."""
+    return list(kesson_ga_ppr_after_tank_lines())
+
+
+def extend_kesson_trench_pdf_order(items, *, total_dist_m, total_pipe_pnd_32, pump_h, inlet_count):
+    """Хвост сборки (трасса/скважина) — порядок строк 23–35 в УТ-435 «Кессон с гидробаком»."""
+    reduct_32_20_qty = 2 if inlet_count >= 2 else 1
+    items.append(well_line("pipe_pnd_20", total_dist_m))
+    items.append(well_line("pnd_coupling_32_32", 1))
+    items.append(well_line("pnd_reduct_32_20", reduct_32_20_qty))
+    for _ in range(inlet_count):
+        items.append(well_line("pnd_coupling_32_1_nr", 1))
+        items.append(well_line("pnd_coupling_32_1_nr", 1))
+    items.append(well_line("valve_brass_1", inlet_count))
+    items.append(well_line("check_valve_1", 1))
+    items.append(well_line("well_head_osp", 1))
+    items.append(well_line("pnd_elbow_32_32", 1))
+    items.append(well_line("cable_clamp_4mm", 4))
+    items.append(well_line("rope_3mm_304", pump_h))
+    items.append(well_line("pipe_pnd_32", total_pipe_pnd_32))
+    items.append(well_line("plug_16a", 1))
 
 
 def kesson_vfd_specific_lines():

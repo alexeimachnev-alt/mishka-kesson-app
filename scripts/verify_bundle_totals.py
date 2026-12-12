@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Сверка эталонных сумм сборок кессона (см. bundle_reference в calc_well)."""
+"""Сверка эталонных сумм сборок кессона (см. bundle_reference в calc_well).
+
+Эталон ГА: заказ УТ-435 «Кессон с гидробаком» — 62 894 ₽ (1 м трассы/глубины в bundle_reference).
+"""
 from calc_well import get_well_items
 
 EXPECTED = {"kesson_ga": 62894, "kesson_vfd": 61806}

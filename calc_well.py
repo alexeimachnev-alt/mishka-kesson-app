@@ -3,8 +3,9 @@ from constants import PRICES, KESSON_MODELS, TANK_CATALOG, PUMP_CATALOG, VFD_TAN
 from well_bundle_items import (
     well_line,
     kesson_ppr_core_lines,
-    kesson_ga_specific_lines,
+    kesson_ga_ppr_after_tank_lines,
     kesson_vfd_specific_lines,
+    extend_kesson_trench_pdf_order,
 )
 
 
@@ -107,9 +108,9 @@ def get_well_items(data):
             "item_key": selected_kesson_key, "name": kesson_obj["name"], "qty": 1,
             "unit": "шт", "unit_key": "unit_pcs", "price": kesson_obj["price"],
         })
-        _extend_spec(items, kesson_ppr_core_lines())
+        _extend_spec(items, [("pipe_ppr_32", 4, "м")])
         items.append(well_line(chosen_tank_key, 1, name=tank_obj["name"], price=tank_obj["price"]))
-        _extend_spec(items, kesson_ga_specific_lines())
+        _extend_spec(items, kesson_ga_ppr_after_tank_lines())
 
     else:
         pass  # adapter — см. блок выше
@@ -117,24 +118,13 @@ def get_well_items(data):
     if total_pipe_pnd_32 is None:
         total_pipe_pnd_32 = pump_h + total_dist_m
     if equip_type != "adapter":
-        items.extend([
-            well_line("check_valve_1", 1),
-            well_line("well_head_osp", 1),
-            well_line("pnd_elbow_32_32", 1),
-            well_line("cable_clamp_4mm", 4),
-            well_line("plug_16a", 1),
-            well_line("rope_3mm_304", pump_h),
-            well_line("pipe_pnd_32", total_pipe_pnd_32),
-        ])
-        reduct_32_20_qty = 2 if houses_count >= 2 else 1
-        nr_coupling_qty = 2 * len(rounded_dists)
-        items.extend([
-            well_line("pnd_coupling_32_32", 1),
-            well_line("pnd_reduct_32_20", reduct_32_20_qty),
-            well_line("pipe_pnd_20", total_dist_m),
-            well_line("pnd_coupling_32_1_nr", nr_coupling_qty),
-            well_line("valve_brass_1", len(rounded_dists)),
-        ])
+        extend_kesson_trench_pdf_order(
+            items,
+            total_dist_m=total_dist_m,
+            total_pipe_pnd_32=total_pipe_pnd_32,
+            pump_h=pump_h,
+            inlet_count=len(rounded_dists),
+        )
     else:
         items.extend([
             well_line("check_valve_1", 1),
