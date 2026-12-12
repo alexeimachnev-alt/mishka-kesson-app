@@ -865,7 +865,7 @@ def handle_admin_cmd(message):
     if not is_owner_admin(message.from_user.id):
         return
     render_url = os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
-    admin_app_url = f"{render_url}/app?v={ASSET_VERSION}&admin=1"
+    admin_app_url = f"{render_url}/app?v={ASSET_VERSION}&spec={WAREHOUSE_BASELINE_REVISION}&admin=1"
     low_items = list_stock_items(low_only=True)
     low_note = f"\n⚠️ <b>Низкий остаток на складе:</b> {len(low_items)} поз." if low_items else "\n✅ Остатки склада в норме."
     kb = tele_types.InlineKeyboardMarkup(row_width=1)
