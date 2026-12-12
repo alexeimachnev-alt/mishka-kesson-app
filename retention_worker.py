@@ -120,7 +120,11 @@ def run_retention_cycle_now(force_all: bool = False) -> dict:
     init_db_and_migrate()
     now = time.time()
     render_url = os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
-    webapp_url = f"{render_url}/app"
+    try:
+        from blueprints.core_bp import ASSET_VERSION
+        webapp_url = f"{render_url}/app?v={ASSET_VERSION}"
+    except Exception:
+        webapp_url = f"{render_url}/app"
 
     sent_abandoned = 0
     sent_maintenance = 0

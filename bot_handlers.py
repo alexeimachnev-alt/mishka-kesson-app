@@ -6,6 +6,7 @@ import os
 from telebot import types as tele_types
 
 from blueprints.shared import bot
+from blueprints.core_bp import ASSET_VERSION
 from calc_module import (
     build_order_payload,
     confirm_warehouse_reservation,
@@ -863,7 +864,7 @@ def handle_admin_cmd(message):
     if not is_owner_admin(message.from_user.id):
         return
     render_url = os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
-    admin_app_url = f"{render_url}/app?admin=1"
+    admin_app_url = f"{render_url}/app?v={ASSET_VERSION}&admin=1"
     low_items = list_stock_items(low_only=True)
     low_note = f"\n⚠️ <b>Низкий остаток на складе:</b> {len(low_items)} поз." if low_items else "\n✅ Остатки склада в норме."
     kb = tele_types.InlineKeyboardMarkup(row_width=1)
@@ -974,12 +975,12 @@ def handle_start(message):
             )
 
     render_url = os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
-    ref_param = ""
+    ref_q = ""
     if len(text_parts) > 1 and text_parts[1].lower().startswith("ref_"):
         raw_ref = text_parts[1].strip()[4:].upper()
         if raw_ref:
-            ref_param = f"?ref={raw_ref}"
-    web_app_url = f"{render_url}/app{ref_param}"
+            ref_q = f"&ref={raw_ref}"
+    web_app_url = f"{render_url}/app?v={ASSET_VERSION}{ref_q}"
 
     inline_kb = tele_types.InlineKeyboardMarkup(row_width=1)
     inline_kb.add(

@@ -12,7 +12,7 @@ core_bp = Blueprint("core_bp", __name__)
 def _compute_asset_version() -> str:
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     h = hashlib.sha1()
-    for rel in ("static/css/app.css", "static/js/app_bundle.js"):
+    for rel in ("static/css/app.css", "static/js/app_bundle.js", "templates/app.html"):
         p = os.path.join(root_dir, rel)
         if os.path.isfile(p):
             with open(p, "rb") as f:

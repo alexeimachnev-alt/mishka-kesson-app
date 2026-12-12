@@ -9,9 +9,16 @@
 """
 import os
 import json
+import copy
 import threading
 import requests
-from constants import PRICES, KESSON_MODELS, TANK_CATALOG, PUMP_CATALOG
+from constants import (
+    PRICES,
+    KESSON_MODELS,
+    TANK_CATALOG,
+    PUMP_CATALOG,
+    WAREHOUSE_BASELINE_REVISION,
+)
 from calc_module import ALL_CATALOG_ITEMS, SERVICES_CATALOG, ITEM_TRANSLATIONS
 from storage_utils import resolve_data_file, read_json_safe, atomic_write_json
 from db_layer import db_load_all_discounts, db_save_all_discounts
@@ -385,6 +392,7 @@ def apply_config_dict(cfg: dict, prune_missing: bool = False):
 
 def save_config_locally():
     cfg = get_full_config(include_all_discounts=True)
+    cfg["warehouse_baseline_revision"] = WAREHOUSE_BASELINE_REVISION
     save_discounts_locally()
     atomic_write_json(CONFIG_FILE_PATH, cfg)
     return cfg
@@ -427,6 +435,51 @@ def force_pull_config_from_cloud() -> tuple[bool, str]:
         return False, f"Ошибка связи с Google Таблицей: {e}"
 
 
+def apply_warehouse_baseline_from_constants():
+    """Прайс и каталоги кессонов/баков из constants.py (после деплоя спецификации)."""
+    import constants as cmod
+
+    for k, v in cmod.PRICES.items():
+        try:
+            PRICES[k] = float(v)
+        except (TypeError, ValueError):
+            pass
+    KESSON_MODELS.clear()
+    KESSON_MODELS.update(copy.deepcopy(cmod.KESSON_MODELS))
+    TANK_CATALOG.clear()
+    TANK_CATALOG.update(copy.deepcopy(cmod.TANK_CATALOG))
+    for code, m in KESSON_MODELS.items():
+        if isinstance(m, dict) and "name" in m:
+            ITEM_TRANSLATIONS.setdefault(code, {"ru": str(m["name"])})["ru"] = str(m["name"])
+    for code, t in TANK_CATALOG.items():
+        if isinstance(t, dict) and "name" in t:
+            ITEM_TRANSLATIONS.setdefault(code, {"ru": str(t["name"])})["ru"] = str(t["name"])
+
+
+def _stored_baseline_revision(local_cfg: dict | None) -> int:
+    if not isinstance(local_cfg, dict):
+        return 0
+    try:
+        return int(local_cfg.get("warehouse_baseline_revision", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _apply_baseline_if_outdated(local_cfg: dict | None) -> bool:
+    global CATALOG_VERSION
+    stored = _stored_baseline_revision(local_cfg)
+    if stored >= WAREHOUSE_BASELINE_REVISION:
+        return False
+    apply_warehouse_baseline_from_constants()
+    CATALOG_VERSION += 1
+    save_config_locally()
+    print(
+        f"[CONFIG] Warehouse baseline v{WAREHOUSE_BASELINE_REVISION} "
+        f"(было v{stored}) — прайс из constants.py"
+    )
+    return True
+
+
 def load_config_on_startup():
     load_discounts_locally()
     local_cfg = read_json_safe(CONFIG_FILE_PATH, None)
@@ -434,6 +487,10 @@ def load_config_on_startup():
         apply_config_dict(local_cfg)
         print("[CONFIG] Локальный catalog_config.json успешно загружен.")
     else:
+        apply_warehouse_baseline_from_constants()
+    if not _apply_baseline_if_outdated(local_cfg) and (
+        not isinstance(local_cfg, dict) or "prices" not in local_cfg
+    ):
         save_config_locally()
 
     try:
@@ -446,5 +503,7 @@ def load_config_on_startup():
         def _fetch_cloud():
             ok, msg = force_pull_config_from_cloud()
             if ok:
+                local = read_json_safe(CONFIG_FILE_PATH, None)
+                _apply_baseline_if_outdated(local)
                 print(f"[CONFIG] {msg}")
         threading.Thread(target=_fetch_cloud, daemon=True).start()
