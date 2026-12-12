@@ -633,8 +633,8 @@
       <div id="tank_model_box" style="margin-top:10px;">
         <label id="lblTankModel">Гидроаккумулятор:</label>
         <select id="chosen_tank" onchange="calcWell()">
-          <option value="tank_8bw">8л BELAMOS 8BW (подвесной) — 1 233 ₽</option>
-          <option value="tank_24" selected>24л BELAMOS 24СТ2 синий — 1 908 ₽</option>
+          <option value="tank_8bw" selected>8л BELAMOS 8BW (подвесной) — 1 233 ₽</option>
+          <option value="tank_24">24л BELAMOS 24СТ2 синий — 1 908 ₽</option>
           <option value="tank_50_hit">50л Джилекс Г 50 «ХИТ» — 3 783.00 ₽</option>
           <option value="tank_50vt">50л BELAMOS 50VT — 3 940.80 ₽</option>
           <option value="tank_80vt">80л BELAMOS 80VT — 7 566.00 ₽</option>
@@ -658,8 +658,8 @@
             <option value="cable_pvs_3x2_5">Кабель ПВС 3х2.5 белый гибкий (84.89 ₽/м)</option>
             <option value="rope_3mm_304">Трос нержавеющая сталь 7x7 AISI 304, 3мм</option>
             <option value="cable_clamp_4mm">Зажим троса нерж. 4мм (40.80 ₽/шт)</option>
-            <option value="vfd_fil10">Частотный преобразователь FIL-10 (7 708.80 ₽)</option>
-            <option value="tank_8bw">Гидроаккумулятор 8BW подвесной (1 832 ₽)</option>
+            <option value="vfd_fil10">Частотный преобразователь FIL-10 (8 513 ₽)</option>
+            <option value="tank_8bw">Гидроаккумулятор 8BW подвесной (1 233 ₽)</option>
             <option value="tank_50">Гидроаккумулятор 50VT BELAMOS (5 420 ₽)</option>
             <option value="tank_100">Гидроаккумулятор 100VT BELAMOS (8 747.70 ₽)</option>
             <option value="pressure_switch">Реле давления AQUARIO PS-5-2 (782.40 ₽)</option>
@@ -1134,7 +1134,8 @@
       const tSel = document.getElementById('chosen_tank');
       if (!tSel) return;
       const catalog = window.SERVER_CONFIG?.tank_catalog;
-      let prevVal = tSel.value || 'tank_24';
+      const equip = equip_type || document.getElementById('equip_type')?.value || 'kesson_vfd';
+      let prevVal = tSel.value || (equip === 'kesson_vfd' ? 'tank_8bw' : 'tank_100vt');
       const allKeys = catalog
         ? Object.keys(catalog)
         : Array.from(tSel.options).map(o => o.value);
@@ -1142,7 +1143,7 @@
       if (equip_type === 'kesson_vfd') {
         allowed = allKeys.filter(k => VFD_TANK_KEYS.has(k));
         if (!allowed.length) allowed = ['tank_8bw', 'tank_24'];
-        if (!VFD_TANK_KEYS.has(prevVal)) prevVal = 'tank_24';
+        if (!VFD_TANK_KEYS.has(prevVal)) prevVal = 'tank_8bw';
       } else if (equip_type === 'kesson_ga') {
         allowed = allKeys.filter(k => !VFD_TANK_KEYS.has(k));
         if (!allowed.length) allowed = allKeys.filter(k => k !== 'tank_8bw' && k !== 'tank_24');
@@ -2530,6 +2531,9 @@
       } catch (e) {
         console.log('Используем локальный каталог:', e);
       }
+      if (!currentItems.length) {
+        calcWell(true);
+      }
     }
 
     function renderAdminPricesEditor() {
@@ -2965,11 +2969,11 @@
       }
     }
 
-    function applyServicesConfig() {
+    async function applyServicesConfig() {
       if (!window.SERVER_CONFIG) window.SERVER_CONFIG = buildDefaultConfigFromDOM();
       rebuildTankSelectForEquipType(document.getElementById('equip_type')?.value || 'kesson_vfd');
       calcWell(true);
-      loadServerConfigAndInit();
+      await loadServerConfigAndInit();
     }
 
     // === ЗАПУСК ПРИЛОЖЕНИЯ С УЧЕТОМ НАСТРОЕК ===
