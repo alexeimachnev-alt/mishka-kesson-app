@@ -6,7 +6,7 @@
 import math
 
 # Увеличивайте при обновлении прайса/сборок в коде — сервер подтянет в catalog_config.json
-WAREHOUSE_BASELINE_REVISION = 4
+WAREHOUSE_BASELINE_REVISION = 5
 
 PRICES = {
     # --- КЕССОНЫ «МИШКА» (Дилерская цена со скидкой 40% по умолчанию) ---

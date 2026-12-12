@@ -4,6 +4,7 @@ import hashlib
 import os
 from flask import Blueprint, jsonify, render_template, make_response
 from calc_module import ADMIN_CHAT_IDS
+from constants import WAREHOUSE_BASELINE_REVISION
 from db_backup import get_db_health_metrics
 
 core_bp = Blueprint("core_bp", __name__)
@@ -71,6 +72,11 @@ def health_check():
 @core_bp.route("/webapp")
 @core_bp.route("/app.html")
 def serve_webapp():
-    resp = make_response(render_template("app.html", asset_version=ASSET_VERSION))
-    resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+    resp = make_response(render_template(
+        "app.html",
+        asset_version=ASSET_VERSION,
+        bundle_spec_revision=WAREHOUSE_BASELINE_REVISION,
+    ))
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
     return resp

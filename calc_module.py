@@ -512,7 +512,9 @@ def _extract_goods_items(data: dict) -> list:
       if q > 0:
         goods_from_items.append(tag_item_category(dict(it)))
     if goods_from_items and not data.get("force_recalc_goods"):
-      return goods_from_items
+      equip = str(data.get("equip_type") or "")
+      if equip not in ("kesson_ga", "kesson_vfd", "adapter"):
+        return goods_from_items
 
   if mode in ("well", "kesson", "адаптер", "скважина", "combined") or mode not in ("works", "extras"):
     from calc_well import get_well_items

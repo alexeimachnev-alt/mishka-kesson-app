@@ -7,6 +7,7 @@ from telebot import types as tele_types
 
 from blueprints.shared import bot
 from blueprints.core_bp import ASSET_VERSION
+from constants import WAREHOUSE_BASELINE_REVISION
 from calc_module import (
     build_order_payload,
     confirm_warehouse_reservation,
@@ -980,7 +981,7 @@ def handle_start(message):
         raw_ref = text_parts[1].strip()[4:].upper()
         if raw_ref:
             ref_q = f"&ref={raw_ref}"
-    web_app_url = f"{render_url}/app?v={ASSET_VERSION}{ref_q}"
+    web_app_url = f"{render_url}/app?v={ASSET_VERSION}&spec={WAREHOUSE_BASELINE_REVISION}{ref_q}"
 
     inline_kb = tele_types.InlineKeyboardMarkup(row_width=1)
     inline_kb.add(

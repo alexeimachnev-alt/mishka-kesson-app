@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta name="mishka-bundle-spec" content="{{ bundle_spec_revision }}">
   <title>Склад МИШКА</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
@@ -1806,7 +1807,8 @@
           heat_cable_length: parseFloat(document.getElementById('heat_cable_length')?.value || 3) || 3,
           include_adapter_hydrants: document.getElementById('include_adapter_hydrants')?.checked || false,
           items: itemsToOrder,
-          total: totalAmount
+          total: totalAmount,
+          force_recalc_goods: (currentOrderMode !== 'works')
         };
 
         if (btn) {
@@ -2547,6 +2549,8 @@
           }
           if (data.config) {
             syncDOMFromServerConfig(data.config);
+          } else if (!data.not_modified) {
+            calcWell(true);
           }
           const urlParams = new URLSearchParams(window.location.search);
           if (urlParams.get('admin') === '1' && (data.is_owner || uid === OWNER_ADMIN_ID)) {
@@ -2556,9 +2560,7 @@
       } catch (e) {
         console.log('Используем локальный каталог:', e);
       }
-      if (!currentItems.length) {
-        calcWell(true);
-      }
+      calcWell(true);
     }
 
     function renderAdminPricesEditor() {

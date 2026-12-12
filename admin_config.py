@@ -428,6 +428,7 @@ def force_pull_config_from_cloud() -> tuple[bool, str]:
             cloud_cfg = json.loads(cloud_cfg)
         if isinstance(cloud_cfg, dict) and "prices" in cloud_cfg:
             apply_config_dict(cloud_cfg)
+            _apply_baseline_if_outdated(cloud_cfg)
             save_config_locally()
             return True, "Конфигурация успешно загружена из Google Таблицы."
         return False, "В ответе Google Таблицы не найдена сохранённая конфигурация."
@@ -503,7 +504,5 @@ def load_config_on_startup():
         def _fetch_cloud():
             ok, msg = force_pull_config_from_cloud()
             if ok:
-                local = read_json_safe(CONFIG_FILE_PATH, None)
-                _apply_baseline_if_outdated(local)
                 print(f"[CONFIG] {msg}")
         threading.Thread(target=_fetch_cloud, daemon=True).start()
