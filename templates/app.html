@@ -1217,7 +1217,62 @@
       calcWell();
     }
 
-    function calcWell(forceReset = false) {
+    async function applyWellSpecFromServer(params) {
+      try {
+        const housesCount = params.houses_count || 1;
+        const body = {
+          equip_type: params.equip_type,
+          chosen_kesson: params.chosen_kesson,
+          chosen_tank: params.chosen_tank,
+          chosen_pump: params.chosen_pump,
+          price_tier: params.price_tier,
+          depth: params.depth,
+          distance: params.distance,
+          houses_count: housesCount,
+          include_heat_cable: params.include_heat_cable,
+          heat_cable_length: params.heat_cable_length,
+          include_adapter_hydrants: params.include_adapter_hydrants,
+          sgon_32_qty: params.sgon_32_qty,
+        };
+        if (housesCount === 2) {
+          body.distance_2 = params.distance_2;
+          body.distances = [params.distance, params.distance_2];
+        }
+        const res = await fetch('/api/well_spec', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.status !== 'ok' || !Array.isArray(data.items) || !data.items.length) return;
+        currentItems = data.items.map(it => ({
+          item_key: it.item_key,
+          name: it.name,
+          price: parseFloat(it.price) || 0,
+          qty: parseFloat(it.qty) || 0,
+          unit: it.unit || 'шт',
+        }));
+        const equip = params.equip_type;
+        if (Array.isArray(window.SERVER_CONFIG?.custom_bundle_items)) {
+          window.SERVER_CONFIG.custom_bundle_items.forEach(cb => {
+            if (cb.target === 'all_well' || cb.target === equip) {
+              currentItems.push({
+                item_key: cb.code,
+                name: cb.name,
+                price: parseFloat(cb.price) || 0,
+                qty: parseFloat(cb.qty) || 1,
+                unit: cb.unit || 'шт',
+              });
+            }
+          });
+        }
+      } catch (e) {
+        console.warn('well_spec fallback to local calc:', e);
+      }
+    }
+
+    async function calcWell(forceReset = false) {
       if (isUserEdited && !forceReset) {
          // Optionally warn user
       }
@@ -1442,7 +1497,9 @@
       }
 
       if (window.SERVER_CONFIG) {
-        if (window.SERVER_CONFIG.prices) {
+        const specRev = parseInt(document.querySelector('meta[name="mishka-bundle-spec"]')?.content || '0', 10);
+        const cfgRev = parseInt(window.SERVER_CONFIG.warehouse_baseline_revision || 0, 10);
+        if (window.SERVER_CONFIG.prices && cfgRev >= specRev) {
           currentItems.forEach(it => {
             if (it.item_key && window.SERVER_CONFIG.prices[it.item_key] !== undefined) {
               it.price = parseFloat(window.SERVER_CONFIG.prices[it.item_key]);
@@ -1471,6 +1528,22 @@
           });
         }
       }
+
+      await applyWellSpecFromServer({
+        equip_type,
+        chosen_kesson: kessonKey,
+        chosen_tank: tankKey,
+        chosen_pump: pumpKey,
+        price_tier: priceTier,
+        depth: rawDepth,
+        distance: rawDist1,
+        distance_2: rawDist2,
+        houses_count: housesCount,
+        include_heat_cable: includeHeatCable,
+        heat_cable_length: heatCableLen,
+        include_adapter_hydrants: includeAdapterHydrants,
+        sgon_32_qty: sgon32Qty,
+      });
 
       recalcAndRender();
     }
@@ -2265,6 +2338,7 @@
         extra_catalog: [],
         services_catalog: JSON.parse(JSON.stringify(ALL_WORKS)),
         custom_bundle_items: [],
+        warehouse_baseline_revision: parseInt(document.querySelector('meta[name="mishka-bundle-spec"]')?.content || '0', 10),
         users_discounts: {},
         schemes: {
           kesson_ga: { badge: SCHEME_DATA.kesson_ga.badge, title: SCHEME_DATA.kesson_ga.title, essence: SCHEME_DATA.kesson_ga.essence, visual: SCHEME_DATA.kesson_ga.visual, animText: SCHEME_DATA.kesson_ga.animText },

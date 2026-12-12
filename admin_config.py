@@ -244,6 +244,7 @@ def is_owner_admin(user_id, init_data: str = "") -> bool:
 def get_full_config(include_all_discounts: bool = False) -> dict:
     res = {
         "catalog_version": CATALOG_VERSION,
+        "warehouse_baseline_revision": WAREHOUSE_BASELINE_REVISION,
         "prices": PRICES,
         "kesson_models": KESSON_MODELS,
         "tank_catalog": TANK_CATALOG,
@@ -428,9 +429,9 @@ def force_pull_config_from_cloud() -> tuple[bool, str]:
             cloud_cfg = json.loads(cloud_cfg)
         if isinstance(cloud_cfg, dict) and "prices" in cloud_cfg:
             apply_config_dict(cloud_cfg)
-            _apply_baseline_if_outdated(cloud_cfg)
+            apply_warehouse_baseline_from_constants()
             save_config_locally()
-            return True, "Конфигурация успешно загружена из Google Таблицы."
+            return True, "Конфигурация успешно загружена из Google Таблицы (прайс сборок из кода)."
         return False, "В ответе Google Таблицы не найдена сохранённая конфигурация."
     except Exception as e:
         return False, f"Ошибка связи с Google Таблицей: {e}"
@@ -489,10 +490,9 @@ def load_config_on_startup():
         print("[CONFIG] Локальный catalog_config.json успешно загружен.")
     else:
         apply_warehouse_baseline_from_constants()
-    if not _apply_baseline_if_outdated(local_cfg) and (
-        not isinstance(local_cfg, dict) or "prices" not in local_cfg
-    ):
-        save_config_locally()
+    _apply_baseline_if_outdated(local_cfg)
+    apply_warehouse_baseline_from_constants()
+    save_config_locally()
 
     try:
         from stock_service import bootstrap_stock_from_catalog

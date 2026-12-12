@@ -38,6 +38,31 @@ from account_linking import expand_linked_identities
 catalog_bp = Blueprint("catalog_bp", __name__)
 
 
+@catalog_bp.route("/api/well_spec", methods=["POST"])
+def api_well_spec():
+    """Состав и цены сметы скважины/кессона с сервера (единый источник для Mini App)."""
+    data = request.json or {}
+    try:
+        from calc_well import get_well_items
+
+        items = get_well_items(data)
+        out = []
+        for it in items:
+            if float(it.get("qty", 0)) <= 0:
+                continue
+            out.append({
+                "item_key": it.get("item_key"),
+                "name": it.get("name"),
+                "price": float(it.get("price", 0)),
+                "qty": float(it.get("qty", 0)),
+                "unit": it.get("unit") or "шт",
+            })
+        total = round(sum(x["price"] * x["qty"] for x in out), 2)
+        return jsonify({"status": "ok", "items": out, "total": total}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
 @catalog_bp.route("/api/config", methods=["GET"])
 def api_get_config():
     user_id = request.args.get("user_id", "")
