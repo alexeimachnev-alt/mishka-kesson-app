@@ -67,30 +67,54 @@ def yandex_navi_url(lat: float, lon: float) -> str:
     return f"https://yandex.ru/navi?whatshere%5Bpoint%5D={lon},{lat}&whatshere%5Bzoom%5D=16"
 
 
-def _route_distance_osrm_base(base_url: str, dest_lat: float, dest_lon: float) -> float:
+def _route_osrm_base_with_geometry(
+    base_url: str, dest_lat: float, dest_lon: float
+) -> tuple[float, list[list[float]]]:
     coords = f"{WAREHOUSE_LON},{WAREHOUSE_LAT};{dest_lon},{dest_lat}"
     url = f"{base_url}/{coords}"
     resp = requests.get(
         url,
-        params={"overview": "false", "alternatives": "false", "steps": "false"},
+        params={
+            "overview": "simplified",
+            "geometries": "geojson",
+            "alternatives": "false",
+            "steps": "false",
+        },
         timeout=25,
     )
     resp.raise_for_status()
     data = resp.json()
     if data.get("code") != "Ok" or not data.get("routes"):
         raise ValueError(data.get("message") or "OSRM: маршрут не найден")
-    meters = float(data["routes"][0]["distance"])
-    return meters / 1000.0
+    route0 = data["routes"][0]
+    meters = float(route0["distance"])
+    geom_coords = (route0.get("geometry") or {}).get("coordinates") or []
+    latlon_path = [
+        [round(float(c[1]), 6), round(float(c[0]), 6)]
+        for c in geom_coords
+        if isinstance(c, (list, tuple)) and len(c) >= 2
+    ]
+    return meters / 1000.0, latlon_path
+
+
+def _route_distance_osrm_base(base_url: str, dest_lat: float, dest_lon: float) -> float:
+    km, _ = _route_osrm_base_with_geometry(base_url, dest_lat, dest_lon)
+    return km
+
+
+def _route_osrm_with_geometry(dest_lat: float, dest_lon: float) -> tuple[float, list[list[float]]]:
+    try:
+        return _route_osrm_base_with_geometry(OSRM_DRIVING_URL, dest_lat, dest_lon)
+    except Exception as primary_err:
+        try:
+            return _route_osrm_base_with_geometry(OSRM_MIRROR_URL, dest_lat, dest_lon)
+        except Exception:
+            raise primary_err
 
 
 def _route_distance_osrm(dest_lat: float, dest_lon: float) -> float:
-    try:
-        return _route_distance_osrm_base(OSRM_DRIVING_URL, dest_lat, dest_lon)
-    except Exception as primary_err:
-        try:
-            return _route_distance_osrm_base(OSRM_MIRROR_URL, dest_lat, dest_lon)
-        except Exception:
-            raise primary_err
+    km, _ = _route_osrm_with_geometry(dest_lat, dest_lon)
+    return km
 
 
 def _yandex_route_km_from_payload(data: dict) -> float:
@@ -182,29 +206,36 @@ def _straight_line_road_estimate_km(dest_lat: float, dest_lon: float) -> float:
     return max(0.1, air * 1.32)
 
 
-def road_distance_km(dest_lat: float, dest_lon: float) -> tuple[float, str]:
-    """Километраж по дорогам (маршрут), не «по прямой»."""
+def road_distance_with_geometry(dest_lat: float, dest_lon: float) -> tuple[float, str, list[list[float]], bool]:
+    """Километраж по дорогам (маршрут) + геометрия линии для карты. При сбое внешних API — запасной дорожный коэффициент."""
     errors: list[str] = []
     if YANDEX_ROUTING_API_KEY:
         try:
-            return _route_distance_yandex(dest_lat, dest_lon), "yandex_route"
+            return _route_distance_yandex(dest_lat, dest_lon), "yandex_route", [], False
         except Exception as e:
             errors.append(f"route: {e}")
         try:
-            return _route_distance_yandex_matrix(dest_lat, dest_lon), "yandex_matrix"
+            return _route_distance_yandex_matrix(dest_lat, dest_lon), "yandex_matrix", [], False
         except Exception as e:
             errors.append(f"matrix: {e}")
     try:
-        return _route_distance_osrm(dest_lat, dest_lon), "osrm"
+        km, path = _route_osrm_with_geometry(dest_lat, dest_lon)
+        return km, "osrm", path, False
     except Exception as e:
         errors.append(f"OSRM: {e}")
-    msg = "Не удалось построить маршрут по дорогам. " + "; ".join(errors[:3])
-    print(f"[DELIVERY] {msg}")
-    raise ValueError(msg)
+    est_km = _straight_line_road_estimate_km(dest_lat, dest_lon)
+    print(f"[DELIVERY] External routing unavailable ({'; '.join(errors[:3])}); fallback estimate={est_km:.2f} km")
+    return est_km, "road_estimate", [], True
+
+
+def road_distance_km(dest_lat: float, dest_lon: float) -> tuple[float, str]:
+    """Километраж по дорогам (маршрут), не «по прямой»."""
+    km, provider, _, _ = road_distance_with_geometry(dest_lat, dest_lon)
+    return km, provider
 
 
 def calculate_delivery_quote(dest_lat: float, dest_lon: float) -> dict:
-    km, provider = road_distance_km(dest_lat, dest_lon)
+    km, provider, route_geometry, is_estimated = road_distance_with_geometry(dest_lat, dest_lon)
     pricing = delivery_price_from_road_km(km)
     return {
         "status": "ok",
@@ -213,6 +244,8 @@ def calculate_delivery_quote(dest_lat: float, dest_lon: float) -> dict:
         "delivery_lat": dest_lat,
         "delivery_lon": dest_lon,
         "route_provider": provider,
+        "route_geometry": route_geometry,
+        "is_estimated": is_estimated,
         "yandex_navi_url": yandex_navi_url(dest_lat, dest_lon),
         **pricing,
     }

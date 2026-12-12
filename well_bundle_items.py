@@ -109,16 +109,15 @@ def kesson_ga_specific_lines():
 
 
 def extend_kesson_trench_pdf_order(items, *, total_dist_m, total_pipe_pnd_32, pump_h, inlet_count):
-    """Хвост сборки (трасса/скважина) — порядок строк 23–35 в УТ-435 «Кессон с гидробаком»."""
+    """Хвост сборки (трасса/скважина) — порядок строк 23–35 в УТ-435 «Кессон с гидробаком» (14–26 в ЧП)."""
     reduct_32_20_qty = 2 if inlet_count >= 2 else 1
     items.append(well_line("pipe_pnd_20", total_dist_m))
     items.append(well_line("pnd_coupling_32_32", 1))
     items.append(well_line("pnd_reduct_32_20", reduct_32_20_qty))
-    for _ in range(inlet_count):
-        items.append(well_line("pnd_coupling_32_1_nr", 1))
-        items.append(well_line("pnd_coupling_32_1_nr", 1))
+    items.append(well_line("pnd_coupling_32_1_nr", inlet_count))
     items.append(well_line("valve_brass_1", inlet_count))
     items.append(well_line("check_valve_1", 1))
+    items.append(well_line("pnd_coupling_32_1_nr", inlet_count))
     items.append(well_line("well_head_osp", 1))
     items.append(well_line("pnd_elbow_32_32", 1))
     items.append(well_line("cable_clamp_4mm", 4))

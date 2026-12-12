@@ -45,7 +45,7 @@ def get_well_items(data):
     equip_type = data.get("equip_type", "kesson_vfd")
     chosen_tank_key = str(data.get("chosen_tank", "tank_100vt"))
     if equip_type == "kesson_vfd" and chosen_tank_key not in VFD_TANK_KEYS:
-        chosen_tank_key = "tank_24"
+        chosen_tank_key = "tank_8bw"
     elif equip_type == "kesson_ga" and chosen_tank_key in VFD_TANK_KEYS:
         chosen_tank_key = "tank_100vt"
     chosen_pump_key = str(data.get("chosen_pump", "pump_none"))

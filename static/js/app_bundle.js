@@ -76,18 +76,32 @@ let currentOrderMode = 'materials';
       }
     }
 
+    function openDeliveryMapFromPickup() {
+      const sel = document.getElementById('logisticsType');
+      if (sel) sel.value = 'delivery';
+      toggleLogisticsFields();
+      const wrap = document.getElementById('deliveryMapWrap');
+      if (wrap) wrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+
     function toggleLogisticsFields() {
       const isDelivery = document.getElementById('logisticsType').value === 'delivery';
       const pickupBox = document.getElementById('pickupBox');
       const deliveryBox = document.getElementById('deliveryBox');
       const matWrap = document.getElementById('materialsLogisticsWrapper');
-      const needsWorksAddress = includeWorks || currentOrderMode === 'works';
+      const custPhoneBox = document.getElementById('customerPhoneBox');
+      const needsWorksAddress = includeWorks || currentOrderMode === 'works' || currentOrderMode === 'combined';
+      if (custPhoneBox) {
+        custPhoneBox.style.display = (currentOrderMode === 'works' || currentOrderMode === 'combined') ? 'block' : 'none';
+      }
 
       if (currentOrderMode === 'combined') {
         if (matWrap) matWrap.style.display = 'block';
         if (pickupBox) pickupBox.style.display = isDelivery ? 'none' : 'block';
         if (deliveryBox) deliveryBox.style.display = 'block';
         const hint = document.getElementById('worksDistanceHint');
+      const custPhoneBox = document.getElementById('customerPhoneBox');
+      if (custPhoneBox) custPhoneBox.style.display = (mode === 'works' || mode === 'combined') ? 'block' : 'none';
         if (hint) hint.style.display = 'block';
         setTimeout(() => initOrRefreshDeliveryMap(), 120);
         refreshAllTotalsWithDelivery();
@@ -394,7 +408,8 @@ let currentOrderMode = 'materials';
       const tSel = document.getElementById('chosen_tank');
       if (!tSel) return;
       const catalog = window.SERVER_CONFIG?.tank_catalog;
-      let prevVal = tSel.value || 'tank_24';
+      const equip = equip_type || document.getElementById('equip_type')?.value || 'kesson_vfd';
+      let prevVal = tSel.value || (equip === 'kesson_vfd' ? 'tank_8bw' : 'tank_100vt');
       const allKeys = catalog
         ? Object.keys(catalog)
         : Array.from(tSel.options).map(o => o.value);
@@ -402,7 +417,7 @@ let currentOrderMode = 'materials';
       if (equip_type === 'kesson_vfd') {
         allowed = allKeys.filter(k => VFD_TANK_KEYS.has(k));
         if (!allowed.length) allowed = ['tank_8bw', 'tank_24'];
-        if (!VFD_TANK_KEYS.has(prevVal)) prevVal = 'tank_24';
+        if (!VFD_TANK_KEYS.has(prevVal)) prevVal = 'tank_8bw';
       } else if (equip_type === 'kesson_ga') {
         allowed = allKeys.filter(k => !VFD_TANK_KEYS.has(k));
         if (!allowed.length) allowed = allKeys.filter(k => k !== 'tank_8bw' && k !== 'tank_24');
@@ -628,12 +643,10 @@ let currentOrderMode = 'materials';
               currentItems.push({ item_key: 'pipe_pnd_20', name: 'Труба ПНД 20х2,0 SDR 11 (PN 16) бух. 500 м (синяя)', price: 36, qty: distance, unit: 'м' });
               currentItems.push({ item_key: 'pnd_coupling_32_32', name: 'Муфта ПНД 32x32 Unidelta', price: 417, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'pnd_reduct_32_20', name: 'Муфта ПНД редукц. 32х20 Unidelta', price: 384, qty: reductQty, unit: 'шт' });
-              for (let _in = 0; _in < inletCount; _in++) {
-                  currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: 1, unit: 'шт' });
-                  currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: 1, unit: 'шт' });
-              }
+              currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: inletCount, unit: 'шт' });
               currentItems.push({ item_key: 'valve_brass_1', name: 'Кран шаровой Вн/Нр (бабочка) 1"', price: 850, qty: valveBrassQty, unit: 'шт' });
               currentItems.push({ item_key: 'check_valve_1', name: 'Обратный клапан с металлическим седлом 1" г/ш Millennium', price: 1082, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: inletCount, unit: 'шт' });
               currentItems.push({ item_key: 'well_head_osp', name: 'Оголовок для скважины Джилекс ОСП 110-133/32', price: 1840, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'pnd_elbow_32_32', name: 'Угол ПНД 32x32 Unidelta', price: 413, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'cable_clamp_4mm', name: 'Зажим для троса, AISI 316 (А4), 4мм', price: 50, qty: 4, unit: 'шт' });
@@ -668,12 +681,10 @@ let currentOrderMode = 'materials';
               currentItems.push({ item_key: 'pipe_pnd_20', name: 'Труба ПНД 20х2,0 SDR 11 (PN 16) бух. 500 м (синяя)', price: 36, qty: distance, unit: 'м' });
               currentItems.push({ item_key: 'pnd_coupling_32_32', name: 'Муфта ПНД 32x32 Unidelta', price: 417, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'pnd_reduct_32_20', name: 'Муфта ПНД редукц. 32х20 Unidelta', price: 384, qty: reductQty, unit: 'шт' });
-              for (let _in = 0; _in < inletCount; _in++) {
-                  currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: 1, unit: 'шт' });
-                  currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: 1, unit: 'шт' });
-              }
+              currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: inletCount, unit: 'шт' });
               currentItems.push({ item_key: 'valve_brass_1', name: 'Кран шаровой Вн/Нр (бабочка) 1"', price: 850, qty: valveBrassQty, unit: 'шт' });
               currentItems.push({ item_key: 'check_valve_1', name: 'Обратный клапан с металлическим седлом 1" г/ш Millennium', price: 1082, qty: 1, unit: 'шт' });
+              currentItems.push({ item_key: 'pnd_coupling_32_1_nr', name: 'Муфта ПНД 32x1" НР Unidelta', price: 231, qty: inletCount, unit: 'шт' });
               currentItems.push({ item_key: 'well_head_osp', name: 'Оголовок для скважины Джилекс ОСП 110-133/32', price: 1840, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'pnd_elbow_32_32', name: 'Угол ПНД 32x32 Unidelta', price: 413, qty: 1, unit: 'шт' });
               currentItems.push({ item_key: 'cable_clamp_4mm', name: 'Зажим для троса, AISI 316 (А4), 4мм', price: 50, qty: 4, unit: 'шт' });
@@ -802,34 +813,266 @@ let currentOrderMode = 'materials';
       recalcAndRender();
     }
 
+
+    let extraCatalogMasterOptions = [];
+    let extraCatalogFilteredOptions = [];
+    let extraCatalogActiveIdx = -1;
+
+    function normalizeExtraSearchText(str) {
+      return String(str || '').toLowerCase().replace(/ё/g, 'е');
+    }
+
+    function escapeExtraHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function highlightExtraMatch(text, tokens) {
+      if (!tokens || !tokens.length) return escapeExtraHtml(text);
+      const raw = String(text || '');
+      const norm = normalizeExtraSearchText(raw);
+      const ranges = [];
+      tokens.forEach(tok => {
+        if (!tok) return;
+        let pos = 0;
+        while ((pos = norm.indexOf(tok, pos)) !== -1) {
+          ranges.push([pos, pos + tok.length]);
+          pos += tok.length;
+        }
+      });
+      if (!ranges.length) return escapeExtraHtml(raw);
+      ranges.sort((a, b) => a[0] - b[0]);
+      const merged = [ranges[0]];
+      for (let i = 1; i < ranges.length; i++) {
+        const last = merged[merged.length - 1];
+        if (ranges[i][0] <= last[1]) {
+          last[1] = Math.max(last[1], ranges[i][1]);
+        } else {
+          merged.push(ranges[i]);
+        }
+      }
+      let out = '';
+      let cursor = 0;
+      merged.forEach(([start, end]) => {
+        if (start > cursor) out += escapeExtraHtml(raw.slice(cursor, start));
+        out += '<mark>' + escapeExtraHtml(raw.slice(start, end)) + '</mark>';
+        cursor = end;
+      });
+      if (cursor < raw.length) out += escapeExtraHtml(raw.slice(cursor));
+      return out;
+    }
+
+    function syncExtraCatalogMasterFromSelect() {
+      const sel = document.getElementById('extraCatalogSelect');
+      if (!sel) return;
+      extraCatalogMasterOptions = Array.from(sel.options)
+        .filter(o => o.value && !o.disabled)
+        .map(o => ({ value: o.value, text: o.text }));
+      extraCatalogFilteredOptions = extraCatalogMasterOptions.slice();
+    }
+
+    function renderExtraCatalogSuggestions(matches, tokens) {
+      const box = document.getElementById('extraCatalogSuggestions');
+      if (!box) return;
+      if (!matches.length) {
+        box.innerHTML = '<div class="extra-suggestion-empty">Позиции по запросу не найдены</div>';
+        box.style.display = 'block';
+        return;
+      }
+      const limit = 30;
+      const slice = matches.slice(0, limit);
+      box.innerHTML = slice.map((item, idx) => {
+        const activeCls = idx === extraCatalogActiveIdx ? ' active' : '';
+        const safeVal = escapeExtraHtml(item.value).replace(/'/g, '&#39;');
+        return `<div class="extra-suggestion-item${activeCls}" data-idx="${idx}" onmousedown="event.preventDefault(); selectExtraCatalogItem('${safeVal}', false);">`
+          + `<span class="extra-suggestion-text">${highlightExtraMatch(item.text, tokens)}</span>`
+          + `<button type="button" class="extra-suggestion-add" onmousedown="event.preventDefault(); event.stopPropagation(); selectExtraCatalogItem('${safeVal}', true);">+ Добавить</button>`
+          + `</div>`;
+      }).join('');
+      box.style.display = 'block';
+    }
+
+    function closeExtraCatalogSuggestions() {
+      const box = document.getElementById('extraCatalogSuggestions');
+      if (box) box.style.display = 'none';
+      extraCatalogActiveIdx = -1;
+    }
+
+    function openExtraCatalogSuggestions() {
+      const input = document.getElementById('extraCatalogSearch');
+      const query = (input ? input.value : '').trim();
+      if (query) filterExtraCatalog(true);
+    }
+
+    function filterExtraCatalog(showDropdown) {
+      const sel = document.getElementById('extraCatalogSelect');
+      const input = document.getElementById('extraCatalogSearch');
+      const clearBtn = document.getElementById('extraCatalogSearchClear');
+      const metaEl = document.getElementById('extraCatalogSearchMeta');
+      if (!sel) return;
+      if (!extraCatalogMasterOptions.length) syncExtraCatalogMasterFromSelect();
+
+      const rawQ = input ? input.value.trim() : '';
+      if (clearBtn) clearBtn.style.display = rawQ ? 'block' : 'none';
+
+      const normQ = normalizeExtraSearchText(rawQ);
+      const tokens = normQ ? normQ.split(/\s+/).filter(Boolean) : [];
+      const prevVal = sel.value;
+
+      const matches = tokens.length
+        ? extraCatalogMasterOptions.filter(opt => {
+            const hay = normalizeExtraSearchText(opt.text + ' ' + opt.value);
+            return tokens.every(tok => hay.includes(tok));
+          })
+        : extraCatalogMasterOptions.slice();
+
+      extraCatalogFilteredOptions = matches;
+      extraCatalogActiveIdx = matches.length ? 0 : -1;
+
+      if (matches.length) {
+        sel.innerHTML = matches.map(opt =>
+          `<option value="${escapeExtraHtml(opt.value)}">${escapeExtraHtml(opt.text)}</option>`
+        ).join('');
+        if (matches.some(m => m.value === prevVal)) {
+          sel.value = prevVal;
+        } else {
+          sel.value = matches[0].value;
+        }
+      } else {
+        sel.innerHTML = '<option value="" disabled selected>Ничего не найдено по запросу</option>';
+      }
+
+      if (metaEl) {
+        if (tokens.length) {
+          metaEl.style.display = 'block';
+          metaEl.textContent = matches.length
+            ? `Найдено позиций: ${matches.length} из ${extraCatalogMasterOptions.length}`
+            : 'Совпадений не найдено — попробуйте другое слово';
+        } else {
+          metaEl.style.display = 'none';
+          metaEl.textContent = '';
+        }
+      }
+
+      if (showDropdown && tokens.length) {
+        renderExtraCatalogSuggestions(matches, tokens);
+      } else {
+        closeExtraCatalogSuggestions();
+      }
+    }
+
+    function selectExtraCatalogItem(code, addImmediately) {
+      const sel = document.getElementById('extraCatalogSelect');
+      if (!sel || !code) return;
+      if (!Array.from(sel.options).some(o => o.value === code)) {
+        const found = extraCatalogMasterOptions.find(o => o.value === code);
+        if (found) {
+          sel.innerHTML = `<option value="${escapeExtraHtml(found.value)}">${escapeExtraHtml(found.text)}</option>`;
+        }
+      }
+      sel.value = code;
+      closeExtraCatalogSuggestions();
+      if (addImmediately) {
+        addCatalogItem();
+      }
+    }
+
+    function clearExtraCatalogSearch() {
+      const input = document.getElementById('extraCatalogSearch');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+      filterExtraCatalog(false);
+    }
+
+    function handleExtraCatalogSearchKey(e) {
+      const box = document.getElementById('extraCatalogSuggestions');
+      const isOpen = box && box.style.display === 'block';
+      const maxIdx = Math.min(extraCatalogFilteredOptions.length, 30) - 1;
+      if (e.key === 'Escape') {
+        closeExtraCatalogSuggestions();
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (!isOpen && extraCatalogFilteredOptions.length) {
+          filterExtraCatalog(true);
+          return;
+        }
+        if (maxIdx >= 0) {
+          extraCatalogActiveIdx = extraCatalogActiveIdx < maxIdx ? extraCatalogActiveIdx + 1 : 0;
+          const tokens = normalizeExtraSearchText(e.target.value.trim()).split(/\s+/).filter(Boolean);
+          renderExtraCatalogSuggestions(extraCatalogFilteredOptions, tokens);
+          const sel = document.getElementById('extraCatalogSelect');
+          if (sel && extraCatalogFilteredOptions[extraCatalogActiveIdx]) {
+            sel.value = extraCatalogFilteredOptions[extraCatalogActiveIdx].value;
+          }
+        }
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (maxIdx >= 0) {
+          extraCatalogActiveIdx = extraCatalogActiveIdx > 0 ? extraCatalogActiveIdx - 1 : maxIdx;
+          const tokens = normalizeExtraSearchText(e.target.value.trim()).split(/\s+/).filter(Boolean);
+          renderExtraCatalogSuggestions(extraCatalogFilteredOptions, tokens);
+          const sel = document.getElementById('extraCatalogSelect');
+          if (sel && extraCatalogFilteredOptions[extraCatalogActiveIdx]) {
+            sel.value = extraCatalogFilteredOptions[extraCatalogActiveIdx].value;
+          }
+        }
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const picked = extraCatalogFilteredOptions[extraCatalogActiveIdx >= 0 ? extraCatalogActiveIdx : 0];
+        if (picked) {
+          selectExtraCatalogItem(picked.value, true);
+        }
+      }
+    }
+
+    document.addEventListener('click', function(ev) {
+      const wrap = document.getElementById('extraCatalogSearchWrap');
+      if (wrap && !wrap.contains(ev.target)) {
+        closeExtraCatalogSuggestions();
+      }
+    });
+
     function addCatalogItem() {
       const select = document.getElementById('extraCatalogSelect');
+      if (!select || select.selectedIndex < 0) return;
       const val = select.value;
+      if (!val) return;
       const text = select.options[select.selectedIndex].text;
 
       const catalogPrices = {
-        "pipe_pnd_32": { name: "Труба ПНД 32х3,0 SDR 11 (PN 16) бух.250м (синяя)", price: 78.00, unit: "м" },
-        "pipe_pnd_20": { name: "Труба ПНД 20x2,0 SDR 11 (под кабель)", price: 42.54, unit: "м" },
+        "pipe_pnd_32": { name: "Труба ПНД 32х3,0 SDR 11 (PN 16) бух. 250м (синяя)", price: 83.00, unit: "м" },
+        "pipe_pnd_20": { name: "Труба ПНД 20х2,0 SDR 11 (PN 16) бух. 500 м (синяя)", price: 36.00, unit: "м" },
         "cable_pvs_3x2_5": { name: "Кабель ПВС 3х2,5 белый гибкий", price: 84.89, unit: "м" },
-        "rope_3mm_304": { name: "Трос нержавеющая сталь 7x7 AISI 304, 3мм", price: 19.20, unit: "м" },
-        "cable_clamp_4mm": { name: "Зажим для троса AISI 316 4мм", price: 40.80, unit: "шт" },
-        "vfd_fil10": { name: "Частотный преобразователь FIL-10 2.2KW 220V", price: 7708.80, unit: "шт" },
-        "tank_8bw": { name: "Гидроаккумулятор BELAMOS 8BW синий (подвесной)", price: 1833, unit: "шт" },
-        "tank_50": { name: "Гидроаккумулятор 50VT BELAMOS", price: 5421, unit: "шт" },
-        "tank_100": { name: "Гидроаккумулятор 100VT BELAMOS", price: 8749, unit: "шт" },
-        "pressure_switch": { name: "Реле давления AQUARIO PS-5-2", price: 782.40, unit: "шт" },
-        "manometer": { name: "Манометр радиальный 0-10 бар D53мм 1/4", price: 181.31, unit: "шт" },
-        "check_valve_1": { name: "Обратный клапан 1' Millennium с металл. седлом", price: 750.00, unit: "шт" },
-        "well_head_osp": { name: "Оголовок для скважины Джилекс ОСП 110-133/32", price: 1916.39, unit: "шт" },
-        "valve_watering_1_2": { name: "Кран шаровый VALFEX 1/2' с носиком под шланг", price: 436.13, unit: "шт" },
-        "valve_brass_1": { name: "Кран шаровой Вн/Нр (бабочка) 1'", price: 874.43, unit: "шт" },
-        "valve_ppr_32": { name: "Кран шаровой PP-R VALFEX OPTIMA 32мм", price: 180.93, unit: "шт" },
+        "rope_3mm_304": { name: "Трос нержавеющая сталь 7х7 AISI 304, 3мм", price: 22.00, unit: "м" },
+        "cable_clamp_4mm": { name: "Зажим для троса, AISI 316 (А4), 4мм", price: 50.00, unit: "шт" },
+        "vfd_fil10": { name: "Частотный преобразователь FIL-10 2.2KW 220V", price: 8513.00, unit: "шт" },
+        "tank_8bw": { name: "Гидроаккумулятор для водоснабжения 8л BELAMOS 8BW синий, подвесной БЕЛАМОС", price: 1233.00, unit: "шт" },
+        "tank_50": { name: "Гидроаккумулятор 50VT BELAMOS", price: 5421.00, unit: "шт" },
+        "tank_100": { name: "Гидроаккумулятор 100VT BELAMOS", price: 8412.00, unit: "шт" },
+        "pressure_switch": { name: "Реле давления AQUARIO PS-5-2 (вращ.гайка) Акварио", price: 913.00, unit: "шт" },
+        "manometer": { name: 'Манометр радиальный 0-10 бар Ø53мм (верт., корпус пластик, присоед. латунь 1/4")', price: 202.00, unit: "шт" },
+        "check_valve_1": { name: 'Обратный клапан с металлическим седлом 1" г/ш Millennium', price: 1082.00, unit: "шт" },
+        "well_head_osp": { name: "Оголовок для скважины Джилекс ОСП 110-133/32", price: 1840.00, unit: "шт" },
+        "valve_watering_1_2": { name: 'Кран шаровый VALFEX 1/2" водоразборный, ручка рычаг, с носиком под шланг', price: 466.00, unit: "шт" },
+        "valve_brass_1": { name: 'Кран шаровой Вн/Нр (бабочка) 1"', price: 850.00, unit: "шт" },
+        "valve_ppr_32": { name: "Кран шаровой PP-R VALFEX OPTIMA 32мм (цвет белый)", price: 160.00, unit: "шт" },
         "ppr_union_32_1": { name: "Муфта разъемная PP-R 32-1' ВР (американка)", price: 648.03, unit: "шт" },
         "sgon_32_extruder": { name: "Сгон 32 мм (экструдерная пайка) [Дилер: По согласованию / Розн. 380 ₽]", price: 380.00, unit: "шт" },
         "heat_cable": { name: "Кабель греющий саморегулирующийся (защита от замерзания)", price: 350.00, unit: "м" },
         "heat_cable_kit": { name: "Монтажный набор для греющего кабеля (обязательный комплект)", price: 1400.00, unit: "шт" },
         "pnd_tee_32": { name: "Тройник компрессионный ПНД 32х32х32 Unidelta", price: 645.00, unit: "шт" },
-        "pnd_reduct_32_20": { name: "Муфта ПНД редукц. 32х20 Unidelta", price: 435.20, unit: "шт" },
+        "pnd_reduct_32_20": { name: "Муфта ПНД редукц. 32х20 Unidelta", price: 384.00, unit: "шт" },
         "hydrant_gdr_1900": { name: 'Гидрант незамерзающий GDR " 1900 мм Беламос', price: 5902.80, unit: "шт" },
         "tap_non_freezing_tim": { name: "Кран незамерзающий, 2.2м Гидрант W-HF0122 TIM", price: 7381.20, unit: "шт" },
         "pump_waterstry_3_90": { name: "Скважинный насос WATERSTRY 3\" 3ST 3-90 (Н=108м, 5.4м3/час, каб. 1м, 1.5kW, 230V)", price: 19484.72, unit: "шт" },
@@ -986,6 +1229,7 @@ let currentOrderMode = 'materials';
         const name = document.getElementById('contactName').value.trim() || 'Монтажник';
         const contactCompanyEl = document.getElementById('contactCompany');
         const company = contactCompanyEl ? contactCompanyEl.value.trim() : '';
+        const customerPhone = (document.getElementById('customerPhone')?.value || '').trim();
 
         let deliveryDetails = '';
         let deliveryType = '';
@@ -1102,6 +1346,7 @@ let currentOrderMode = 'materials';
           worker_name: name,
           company: company,
           phone: phone,
+          customer_phone: wantWorks ? customerPhone : '',
           delivery_type: deliveryType,
           delivery_info: deliveryDetails,
           charge_delivery_fee: chargeDelivery,
@@ -1165,7 +1410,8 @@ let currentOrderMode = 'materials';
           }
           document.getElementById('receipt-total').innerText = (resp.total || totalAmount).toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
 
-          let detHtml = `<p><b>👤 Заказчик:</b> ${name}</p><p><b>🆔 Telegram ID:</b> <code>${tgUserId || 'Не определен'}</code></p><p><b>📞 Телефон:</b> ${phone}</p>`;
+          let detHtml = `<p><b>👤 Контактное лицо:</b> ${name}</p><p><b>🆔 Telegram ID:</b> <code>${tgUserId || 'Не определен'}</code></p><p><b>📞 Телефон для связи:</b> ${phone}</p>`;
+          if (wantWorks && customerPhone) detHtml += `<p><b>📱 Телефон заказчика (на объекте):</b> ${customerPhone}</p>`;
           if (company) detHtml += `<p><b>Компания:</b> ${company}</p>`;
           detHtml += `<p><b>Тип заказа:</b> ${deliveryType}</p>`;
           if (deliveryDetails && deliveryDetails !== '-') {
@@ -1623,7 +1869,9 @@ let currentOrderMode = 'materials';
       "pnd_reduct_32_20": "Муфта ПНД редукц. 32х20 Unidelta",
       "pnd_coupling_32_32": "Муфта ПНД 32x32 Unidelta",
       "pnd_coupling_32_1_hp": 'Муфта ПНД 32x1" HP Unidelta',
+      "pnd_coupling_32_1_nr": 'Муфта ПНД 32x1" НР Unidelta',
       "pnd_elbow_32_1_hp": 'Угол ПНД 32x1" HP Unidelta',
+      "pnd_elbow_32_32": "Угол ПНД 32x32 Unidelta",
       "check_valve_1": 'Обратный клапан 1" с металл. седлом Millennium',
       "valve_brass_1": 'Кран шаровой Вн/Нр (бабочка) 1" латунь',
       "valve_ppr_32": "Кран шаровой PP-R VALFEX OPTIMA 32мм",
@@ -1727,7 +1975,11 @@ let currentOrderMode = 'materials';
 
       const exSel = document.getElementById('extraCatalogSelect');
       if (exSel) {
-        Array.from(exSel.options).forEach(opt => {
+        if (!extraCatalogMasterOptions.length) syncExtraCatalogMasterFromSelect();
+        const srcOpts = extraCatalogMasterOptions.length
+          ? extraCatalogMasterOptions
+          : Array.from(exSel.options).filter(o => o.value && !o.disabled).map(o => ({ value: o.value, text: o.text }));
+        srcOpts.forEach(opt => {
           const code = opt.value;
           const pr = cfg.prices[code] || 500;
           cfg.extra_catalog.push({ code: code, name: opt.text.split(' (')[0], price: pr, unit: 'шт' });
@@ -1955,6 +2207,8 @@ let currentOrderMode = 'materials';
             exHtml += `<option value="${it.code}">${it.name} (${pr.toLocaleString('ru-RU')} ₽/${it.unit || 'шт'})</option>`;
           });
           exSel.innerHTML = exHtml;
+          syncExtraCatalogMasterFromSelect();
+          filterExtraCatalog(false);
         }
       }
 
@@ -2477,6 +2731,7 @@ let currentOrderMode = 'materials';
     }
 
     function applyServicesConfig() {
+      syncExtraCatalogMasterFromSelect();
       if (!window.SERVER_CONFIG) window.SERVER_CONFIG = buildDefaultConfigFromDOM();
       rebuildTankSelectForEquipType(document.getElementById('equip_type')?.value || 'kesson_vfd');
       calcWell(true);
@@ -2541,6 +2796,37 @@ let currentOrderMode = 'materials';
       updateGrandTotal();
     }
 
+    function makeClientPinIcon() {
+      return L.divIcon({
+        className: 'mishka-map-pin',
+        html: '<div style="width:28px;height:36px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 6px rgba(0,0,0,0.65));"><svg width="28" height="36" viewBox="0 0 28 36" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M14 1C6.82 1 1 6.82 1 14C1 23.75 14 35 14 35C14 35 27 23.75 27 14C27 6.82 21.18 1 14 1Z" fill="#ef4444" stroke="#ffffff" stroke-width="2"/><circle cx="14" cy="14" r="5" fill="#ffffff"/></svg></div>',
+        iconSize: [28, 36],
+        iconAnchor: [14, 35],
+        popupAnchor: [0, -34]
+      });
+    }
+
+    function drawRouteOnDeliveryMap(destLat, destLon, geometry) {
+      if (!deliveryMap) return;
+      if (routeLine) {
+        deliveryMap.removeLayer(routeLine);
+        routeLine = null;
+      }
+      const hasRoadGeom = Array.isArray(geometry) && geometry.length >= 2;
+      const pts = hasRoadGeom ? geometry : [WAREHOUSE_COORDS, [destLat, destLon]];
+      routeLine = L.polyline(pts, {
+        color: hasRoadGeom ? '#2ea6ff' : '#38bdf8',
+        weight: hasRoadGeom ? 4 : 3,
+        dashArray: hasRoadGeom ? null : '6, 8',
+        opacity: hasRoadGeom ? 0.92 : 0.8
+      }).addTo(deliveryMap);
+      try {
+        deliveryMap.fitBounds(routeLine.getBounds(), { padding: [32, 32], maxZoom: 14 });
+      } catch (e) {
+        deliveryMap.setView([destLat, destLon], 12);
+      }
+    }
+
     function initOrRefreshDeliveryMap() {
       if (typeof L === 'undefined') return;
       const mapEl = document.getElementById('deliveryMap');
@@ -2583,7 +2869,7 @@ let currentOrderMode = 'materials';
       initOrRefreshDeliveryMap();
       if (deliveryMap) {
         if (!clientMarker) {
-          clientMarker = L.marker([latNum, lonNum], { draggable: true }).addTo(deliveryMap);
+          clientMarker = L.marker([latNum, lonNum], { draggable: true, icon: makeClientPinIcon() }).addTo(deliveryMap);
           clientMarker.on('dragend', function(ev) {
             const pos = ev.target.getLatLng();
             setClientMapPoint(pos.lat, pos.lng, true);
@@ -2591,22 +2877,7 @@ let currentOrderMode = 'materials';
         } else {
           clientMarker.setLatLng([latNum, lonNum]);
         }
-
-        if (routeLine) {
-          deliveryMap.removeLayer(routeLine);
-        }
-        routeLine = L.polyline([WAREHOUSE_COORDS, [latNum, lonNum]], {
-          color: '#2ea6ff',
-          weight: 3,
-          dashArray: '6, 8',
-          opacity: 0.8
-        }).addTo(deliveryMap);
-
-        try {
-          deliveryMap.fitBounds(L.latLngBounds([WAREHOUSE_COORDS, [latNum, lonNum]]), { padding: [32, 32], maxZoom: 14 });
-        } catch (e) {
-          deliveryMap.setView([latNum, lonNum], 12);
-        }
+        drawRouteOnDeliveryMap(latNum, lonNum, null);
       }
 
       lastRequestedCoords = { lat: latNum, lon: lonNum };
@@ -2651,6 +2922,9 @@ let currentOrderMode = 'materials';
         const data = await res.json();
         if (res.ok && data.status === 'ok') {
           deliveryQuote = data;
+          if (Array.isArray(data.route_geometry) && data.route_geometry.length >= 2) {
+            drawRouteOnDeliveryMap(lat, lon, data.route_geometry);
+          }
           renderDeliveryQuoteCard(data);
           refreshAllTotalsWithDelivery();
         } else {
@@ -2681,7 +2955,7 @@ let currentOrderMode = 'materials';
             initOrRefreshDeliveryMap();
             if (deliveryMap) {
               if (!clientMarker) {
-                clientMarker = L.marker([data.delivery_lat, data.delivery_lon], { draggable: true }).addTo(deliveryMap);
+                clientMarker = L.marker([data.delivery_lat, data.delivery_lon], { draggable: true, icon: makeClientPinIcon() }).addTo(deliveryMap);
                 clientMarker.on('dragend', function(ev) {
                   const pos = ev.target.getLatLng();
                   setClientMapPoint(pos.lat, pos.lng, true);
@@ -2689,13 +2963,7 @@ let currentOrderMode = 'materials';
               } else {
                 clientMarker.setLatLng([data.delivery_lat, data.delivery_lon]);
               }
-              if (routeLine) deliveryMap.removeLayer(routeLine);
-              routeLine = L.polyline([WAREHOUSE_COORDS, [data.delivery_lat, data.delivery_lon]], {
-                color: '#2ea6ff', weight: 3, dashArray: '6, 8', opacity: 0.8
-              }).addTo(deliveryMap);
-              try {
-                deliveryMap.fitBounds(L.latLngBounds([WAREHOUSE_COORDS, [data.delivery_lat, data.delivery_lon]]), { padding: [32, 32], maxZoom: 14 });
-              } catch (e) {}
+              drawRouteOnDeliveryMap(data.delivery_lat, data.delivery_lon, data.route_geometry);
             }
           }
           renderDeliveryQuoteCard(data);
@@ -2721,13 +2989,14 @@ let currentOrderMode = 'materials';
       const totalRub = parseInt(q.delivery_price || 0, 10);
       const latTxt = Number(q.delivery_lat).toFixed(6);
       const lonTxt = Number(q.delivery_lon).toFixed(6);
+      const estTag = q.is_estimated ? ' <span style="color:#fde047;">(ориентировочно)</span>' : '';
       const navLink = q.yandex_navi_url
         ? `<a href="${q.yandex_navi_url}" target="_blank" style="color:#71b1ff; text-decoration:underline; margin-left:8px;">Яндекс.Навигатор ↗</a>`
         : '';
 
       card.className = 'delivery-quote-card';
       card.innerHTML = `
-        <div>🛣 <b>По дорогам от склада:</b> ${kmRaw} км (к расчёту: <b>${kmBilled} км</b>)</div>
+        <div>🛣 <b>По дорогам от склада:</b> ${kmRaw} км (к расчёту: <b>${kmBilled} км</b>)${estTag}</div>
         <div>🧮 <b>Расчёт:</b> ${baseRub.toLocaleString('ru-RU')} ₽ (подача) + ${kmBilled} км × ${perKm} ₽</div>
         <div class="delivery-quote-price">🚛 Доставка / выезд: ${totalRub.toLocaleString('ru-RU')} ₽</div>
         <div style="font-size:0.73rem; color:#94a3b8; margin-top:4px;">

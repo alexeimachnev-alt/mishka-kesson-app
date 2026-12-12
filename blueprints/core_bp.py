@@ -40,8 +40,6 @@ def health_check():
         "ios_api_version": 2,
         "storage_engine": "sqlite_wal",
         "asset_version": ASSET_VERSION,
-        "warehouse_baseline_revision": WAREHOUSE_BASELINE_REVISION,
-        "well_spec_api": True,
         **db_metrics,
     }
     if brevo_configured() and brevo_ok is False:
