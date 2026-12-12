@@ -127,11 +127,25 @@ def extend_kesson_trench_pdf_order(items, *, total_dist_m, total_pipe_pnd_32, pu
     items.append(well_line("plug_16a", 1))
 
 
-def kesson_vfd_specific_lines():
-    return [
+def kesson_vfd_ppr_interior_lines():
+    """ППР в кессоне (строки 2–13 УТ-435 «Кессон с ЧП»)."""
+    lines = list(kesson_ppr_core_lines())
+    lines.extend([
         ("hose_straight_1_2_60cm", 1, "шт"),
         ("brass_bushing_1_2_1_4", 1, "шт"),
-        ("vfd_fil10", 1, "шт"),
+    ])
+    return lines
+
+
+def kesson_vfd_closing_lines():
+    """После трассы: тройники, ЧП (строки 27–29 PDF; бак — отдельной строкой)."""
+    return [
         ("ppr_trans_tee_32_1_2_bp", 1, "шт"),
         ("ppr_trans_tee_32_1_bp", 1, "шт"),
+        ("vfd_fil10", 1, "шт"),
     ]
+
+
+def kesson_vfd_specific_lines():
+    """Совместимость: блок до трассы + закрывающие позиции (без бака)."""
+    return list(kesson_vfd_ppr_interior_lines()) + list(kesson_vfd_closing_lines())

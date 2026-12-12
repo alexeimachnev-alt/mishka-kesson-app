@@ -2,9 +2,9 @@
 from constants import PRICES, KESSON_MODELS, TANK_CATALOG, PUMP_CATALOG, VFD_TANK_KEYS, round_length_custom
 from well_bundle_items import (
     well_line,
-    kesson_ppr_core_lines,
     kesson_ga_ppr_after_tank_lines,
-    kesson_vfd_specific_lines,
+    kesson_vfd_ppr_interior_lines,
+    kesson_vfd_closing_lines,
     extend_kesson_trench_pdf_order,
 )
 
@@ -99,9 +99,7 @@ def get_well_items(data):
             "item_key": selected_kesson_key, "name": kesson_obj["name"], "qty": 1,
             "unit": "шт", "unit_key": "unit_pcs", "price": kesson_obj["price"],
         })
-        _extend_spec(items, kesson_ppr_core_lines())
-        _extend_spec(items, kesson_vfd_specific_lines())
-        items.append(well_line(chosen_tank_key, 1, name=tank_obj["name"], price=tank_obj["price"]))
+        _extend_spec(items, kesson_vfd_ppr_interior_lines())
 
     elif equip_type == "kesson_ga":
         items.append({
@@ -117,7 +115,7 @@ def get_well_items(data):
 
     if total_pipe_pnd_32 is None:
         total_pipe_pnd_32 = pump_h + total_dist_m
-    if equip_type != "adapter":
+    if equip_type == "kesson_vfd":
         extend_kesson_trench_pdf_order(
             items,
             total_dist_m=total_dist_m,
@@ -125,7 +123,17 @@ def get_well_items(data):
             pump_h=pump_h,
             inlet_count=len(rounded_dists),
         )
-    else:
+        _extend_spec(items, kesson_vfd_closing_lines())
+        items.append(well_line(chosen_tank_key, 1, name=tank_obj["name"], price=tank_obj["price"]))
+    elif equip_type == "kesson_ga":
+        extend_kesson_trench_pdf_order(
+            items,
+            total_dist_m=total_dist_m,
+            total_pipe_pnd_32=total_pipe_pnd_32,
+            pump_h=pump_h,
+            inlet_count=len(rounded_dists),
+        )
+    elif equip_type == "adapter":
         items.extend([
             well_line("check_valve_1", 1),
             well_line("cable_clamp_4mm", 4),
