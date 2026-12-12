@@ -173,7 +173,7 @@ for _legacy_k, _legacy_name, _legacy_p in [
 
 ALL_CATALOG_ITEMS = [
     {"code": "kesson_m1_no_cuff", "name": "Кессон Мишка 1 без муфты (2000х1050) (Розн. 65 000 / Дилер 39 000 ₽)", "price": 39000.00, "retail_price": 65000.00, "unit": "шт.", "unit_key": "unit_pcs"},
-    {"code": "kesson_m1", "name": "Кессон Мишка 1 (2000х1050) (Розн. 68 000 / Дилер 40 800 ₽)", "price": 40800.00, "retail_price": 68000.00, "unit": "шт.", "unit_key": "unit_pcs"},
+    {"code": "kesson_m1", "name": "Кессон Мишка 1 (муфта 125/133) 1050x2000 (Розн. 70 533 / Дилер 42 320 ₽)", "price": 42320.00, "retail_price": 70533.00, "unit": "шт.", "unit_key": "unit_pcs"},
     {"code": "kesson_m1_long_no_cuff", "name": "Кессон Мишка 1 - Long без муфты (2500х1050) (Розн. 71 500 / Дилер 42 900 ₽)", "price": 42900.00, "retail_price": 71500.00, "unit": "шт.", "unit_key": "unit_pcs"},
     {"code": "kesson_m1_long", "name": "Кессон Мишка 1 - Long (2500х1050) (Розн. 92 000 / Дилер 55 200 ₽)", "price": 55200.00, "retail_price": 92000.00, "unit": "шт.", "unit_key": "unit_pcs"},
     {"code": "kesson_m1_159", "name": "Кессон Мишка 1 (муфта 159, 2000х1050) (Розн. 96 400 / Дилер 57 840 ₽)", "price": 57840.00, "retail_price": 96400.00, "unit": "шт.", "unit_key": "unit_pcs"},
