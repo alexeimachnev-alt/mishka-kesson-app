@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-from constants import PRICES, KESSON_MODELS, TANK_CATALOG, PUMP_CATALOG, VFD_TANK_KEYS, round_length_custom
+from constants import PRICES, KESSON_MODELS, TANK_CATALOG, PUMP_CATALOG, VFD_TANK_KEYS, BASELINE_KESSON_MODELS, BASELINE_TANK_CATALOG, round_length_custom
 from well_bundle_items import (
     well_line,
     kesson_ga_ppr_after_tank_lines,
@@ -43,10 +43,10 @@ def get_well_items(data):
     selected_kesson_key = data.get("chosen_kesson", "kesson_m1")
     price_tier = data.get("price_tier", "dealer")  # 'dealer' (скидка 40%) или 'retail' (розница)
     equip_type = data.get("equip_type", "kesson_vfd")
-    chosen_tank_key = str(data.get("chosen_tank", "tank_100vt"))
+    chosen_tank_key = str(data.get("chosen_tank") or ("tank_8bw" if equip_type == "kesson_vfd" else "tank_100vt"))
     if equip_type == "kesson_vfd" and chosen_tank_key not in VFD_TANK_KEYS:
         chosen_tank_key = "tank_8bw"
-    elif equip_type == "kesson_ga" and chosen_tank_key in VFD_TANK_KEYS:
+    elif equip_type in ("kesson_ga", "adapter") and chosen_tank_key in VFD_TANK_KEYS:
         chosen_tank_key = "tank_100vt"
     chosen_pump_key = str(data.get("chosen_pump", "pump_none"))
     include_heat_cable = bool(data.get("include_heat_cable", False))
@@ -54,11 +54,22 @@ def get_well_items(data):
     include_adapter_hydrants = bool(data.get("include_adapter_hydrants", False))
     sgon_32_qty = int(data.get("sgon_32_qty", 0))
 
-    base_kesson_obj = KESSON_MODELS.get(selected_kesson_key, KESSON_MODELS["kesson_m1"])
+    base_kesson_obj = (
+        KESSON_MODELS.get(selected_kesson_key)
+        or KESSON_MODELS.get("kesson_m1")
+        or BASELINE_KESSON_MODELS.get(selected_kesson_key)
+        or BASELINE_KESSON_MODELS["kesson_m1"]
+    )
     kesson_price = base_kesson_obj.get("retail_price", base_kesson_obj["price"]) if price_tier == "retail" else base_kesson_obj.get("dealer_price", base_kesson_obj["price"])
     tier_label = "Розн." if price_tier == "retail" else "Дилер -40%"
     kesson_obj = {"name": f"{base_kesson_obj['name']} [{tier_label}]", "price": kesson_price}
-    tank_obj = TANK_CATALOG.get(chosen_tank_key, TANK_CATALOG.get("tank_100vt", {"name": "Гидробак", "price": 0}))
+    default_tank_key = "tank_8bw" if equip_type == "kesson_vfd" else "tank_100vt"
+    tank_obj = (
+        TANK_CATALOG.get(chosen_tank_key)
+        or BASELINE_TANK_CATALOG.get(chosen_tank_key)
+        or TANK_CATALOG.get(default_tank_key)
+        or BASELINE_TANK_CATALOG[default_tank_key]
+    )
     pump_obj = PUMP_CATALOG.get(chosen_pump_key, PUMP_CATALOG["pump_none"])
 
     items = []

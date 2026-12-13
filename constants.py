@@ -6,7 +6,7 @@
 import math
 
 # Увеличивайте при обновлении прайса/сборок в коде — сервер подтянет в catalog_config.json
-WAREHOUSE_BASELINE_REVISION = 7
+WAREHOUSE_BASELINE_REVISION = 8
 
 PRICES = {
     # --- КЕССОНЫ «МИШКА» (Дилерская цена со скидкой 40% по умолчанию) ---
@@ -220,3 +220,10 @@ PUMP_CATALOG = {
     "pump_belamos_omega_25": {"name": 'Насос погружной Belamos Omega 25 (83 л/мин, Н-6м, каб. 6м)', "price": 3064.80},
     "pump_belamos_tf3_80": {"name": 'Насос скважинный Belamos TF3-80 (2.7 м3/час, 45 л/мин, Н-80 м, d-78 мм, каб. 50 м)', "price": 14695.20},
 }
+
+import copy as _copy
+
+# Неизменяемые эталонные копии прайса и каталогов (защита от мутации/очистки in-place)
+BASELINE_PRICES = _copy.deepcopy(PRICES)
+BASELINE_KESSON_MODELS = _copy.deepcopy(KESSON_MODELS)
+BASELINE_TANK_CATALOG = _copy.deepcopy(TANK_CATALOG)

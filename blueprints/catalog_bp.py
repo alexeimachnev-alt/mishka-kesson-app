@@ -44,7 +44,7 @@ def api_get_config():
     email = request.args.get("email", "")
     phone = request.args.get("phone", "")
     client_ver_raw = request.args.get("version", "").strip()
-    owner_flag = is_owner_admin(user_id)
+    owner_flag, _ = check_admin_access()
     cfg = get_full_config(include_all_discounts=owner_flag)
     cur_ver = int(cfg.get("catalog_version", 1))
     disc_entry = get_user_discount_entry(user_id, email=email, phone=phone)
@@ -88,11 +88,9 @@ def api_get_config():
 def api_admin_save_config():
     try:
         data = request.json or {}
-        user_id = data.get("user_id")
-        init_data = data.get("init_data", "")
-        staff_role = str(data.get("role", "")).strip().lower()
-        if not (is_owner_admin(user_id, init_data) or can_edit_catalog(staff_role, user_id)):
-            return jsonify({"status": "error", "message": "Доступ запрещён! Только для владельца / admin."}), 403
+        ok, user_id = check_admin_access(data)
+        if not ok:
+            return jsonify({"status": "error", "message": "Доступ запрещён! Только для администратора."}), 403
 
         new_cfg = data.get("config") or {}
         create_catalog_snapshot(get_full_config(include_all_discounts=True), reason="Ручное сохранение из веб-админки", actor=str(user_id))

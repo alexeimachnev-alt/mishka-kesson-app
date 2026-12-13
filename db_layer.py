@@ -218,8 +218,59 @@ def init_db_and_migrate():
                     cost_price REAL DEFAULT 0,
                     updated_at TEXT
                 );
+
+                CREATE TABLE IF NOT EXISTS auth_sessions (
+                    token_hash TEXT PRIMARY KEY,
+                    user_email TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    created_ts REAL NOT NULL,
+                    expires_ts REAL NOT NULL,
+                    revoked INTEGER DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_sessions_email ON auth_sessions(user_email);
+
+                CREATE TABLE IF NOT EXISTS auth_otp_codes (
+                    otp_key TEXT NOT NULL,
+                    purpose TEXT NOT NULL,
+                    code_hash TEXT NOT NULL,
+                    attempts INTEGER DEFAULT 0,
+                    max_attempts INTEGER DEFAULT 5,
+                    created_ts REAL NOT NULL,
+                    expires_ts REAL NOT NULL,
+                    PRIMARY KEY (otp_key, purpose)
+                );
+
+                CREATE TABLE IF NOT EXISTS media_files (
+                    media_id TEXT PRIMARY KEY,
+                    storage_backend TEXT NOT NULL,
+                    storage_ref TEXT NOT NULL,
+                    filename TEXT,
+                    mime_type TEXT,
+                    size_bytes INTEGER DEFAULT 0,
+                    sha256 TEXT,
+                    uploaded_by TEXT,
+                    order_id TEXT,
+                    mounting_job_id TEXT,
+                    stage TEXT,
+                    comment TEXT,
+                    created_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS idx_media_order ON media_files(order_id);
+                CREATE INDEX IF NOT EXISTS idx_media_job ON media_files(mounting_job_id);
+
+                CREATE TABLE IF NOT EXISTS idempotency_keys (
+                    idem_key TEXT PRIMARY KEY,
+                    actor_id TEXT,
+                    endpoint TEXT,
+                    status_code INTEGER DEFAULT 200,
+                    response_json TEXT,
+                    created_ts REAL NOT NULL,
+                    expires_ts REAL NOT NULL
+                );
                 """
             )
+            _ensure_audit_log_columns(conn)
             _migrate_legacy_json_if_needed(conn)
         _INITIALIZED = True
         print(f"[DB] SQLite (WAL) инициализирован: {DB_PATH}")
@@ -509,3 +560,140 @@ def db_save_all_discounts(discounts_map: dict):
                     now_str,
                 ),
             )
+
+
+def _ensure_audit_log_columns(conn: sqlite3.Connection):
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(audit_log)").fetchall()}
+    for col, col_def in (("old_value_json", "TEXT"), ("new_value_json", "TEXT"), ("reason", "TEXT")):
+        if col not in existing:
+            conn.execute(f"ALTER TABLE audit_log ADD COLUMN {col} {col_def}")
+
+
+def db_store_session(token_hash: str, user_email: str, user_id: str, role: str, *, ttl_seconds: int = 30 * 86400):
+    import time as _t
+    init_db_and_migrate()
+    now = _t.time()
+    with db_session() as conn:
+        conn.execute(
+            """INSERT OR REPLACE INTO auth_sessions
+               (token_hash, user_email, user_id, role, created_ts, expires_ts, revoked)
+               VALUES (?, ?, ?, ?, ?, ?, 0)""",
+            (token_hash, str(user_email or "").lower(), str(user_id or ""), str(role or "partner"), now, now + ttl_seconds),
+        )
+        conn.execute("DELETE FROM auth_sessions WHERE expires_ts < ? OR revoked = 1", (now - 86400,))
+
+
+def db_lookup_session(token_hash: str) -> dict | None:
+    import time as _t
+    init_db_and_migrate()
+    now = _t.time()
+    with db_session() as conn:
+        r = conn.execute(
+            "SELECT * FROM auth_sessions WHERE token_hash = ? AND revoked = 0 AND expires_ts > ?",
+            (token_hash, now),
+        ).fetchone()
+        return dict(r) if r else None
+
+
+def db_revoke_session(token_hash: str) -> None:
+    init_db_and_migrate()
+    with db_session() as conn:
+        conn.execute("UPDATE auth_sessions SET revoked = 1 WHERE token_hash = ?", (token_hash,))
+
+
+def db_revoke_user_sessions(user_email: str) -> None:
+    init_db_and_migrate()
+    with db_session() as conn:
+        conn.execute("UPDATE auth_sessions SET revoked = 1 WHERE user_email = ?", (str(user_email or "").lower(),))
+
+
+def db_store_otp(otp_key: str, purpose: str, code_hash: str, *, ttl_seconds: int = 600, max_attempts: int = 5, cooldown_seconds: int = 45) -> tuple[bool, int]:
+    import time as _t
+    init_db_and_migrate()
+    now = _t.time()
+    key_norm = str(otp_key or "").strip().lower()
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT created_ts FROM auth_otp_codes WHERE otp_key = ? AND purpose = ?",
+            (key_norm, purpose),
+        ).fetchone()
+        if row and cooldown_seconds > 0:
+            elapsed = now - float(row["created_ts"] or 0)
+            if elapsed < cooldown_seconds:
+                return False, max(1, int(cooldown_seconds - elapsed))
+        conn.execute(
+            """INSERT OR REPLACE INTO auth_otp_codes
+               (otp_key, purpose, code_hash, attempts, max_attempts, created_ts, expires_ts)
+               VALUES (?, ?, ?, 0, ?, ?, ?)""",
+            (key_norm, purpose, code_hash, max_attempts, now, now + ttl_seconds),
+        )
+        conn.execute("DELETE FROM auth_otp_codes WHERE expires_ts < ?", (now - 3600,))
+    return True, 0
+
+
+def db_verify_otp(otp_key: str, purpose: str, code_hash: str) -> tuple[bool, str]:
+    import hmac as _hmac
+    import time as _t
+    init_db_and_migrate()
+    now = _t.time()
+    key_norm = str(otp_key or "").strip().lower()
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT * FROM auth_otp_codes WHERE otp_key = ? AND purpose = ?",
+            (key_norm, purpose),
+        ).fetchone()
+        if not row:
+            return False, "Код не найден или устарел. Запросите новый код."
+        if now > float(row["expires_ts"] or 0):
+            conn.execute("DELETE FROM auth_otp_codes WHERE otp_key = ? AND purpose = ?", (key_norm, purpose))
+            return False, "Срок действия кода истёк. Запросите новый код."
+        attempts = int(row["attempts"] or 0)
+        max_att = int(row["max_attempts"] or 5)
+        if attempts >= max_att:
+            conn.execute("DELETE FROM auth_otp_codes WHERE otp_key = ? AND purpose = ?", (key_norm, purpose))
+            return False, "Превышено число попыток. Запросите новый код."
+        if _hmac.compare_digest(str(row["code_hash"]), str(code_hash)):
+            conn.execute("DELETE FROM auth_otp_codes WHERE otp_key = ? AND purpose = ?", (key_norm, purpose))
+            return True, ""
+        conn.execute(
+            "UPDATE auth_otp_codes SET attempts = attempts + 1 WHERE otp_key = ? AND purpose = ?",
+            (key_norm, purpose),
+        )
+        left = max(0, max_att - attempts - 1)
+        return False, f"Неверный код (осталось попыток: {left})"
+
+
+def db_get_idempotency(idem_key: str, endpoint: str) -> dict | None:
+    import time as _t
+    if not idem_key:
+        return None
+    init_db_and_migrate()
+    now = _t.time()
+    with db_session() as conn:
+        r = conn.execute(
+            "SELECT * FROM idempotency_keys WHERE idem_key = ? AND endpoint = ? AND expires_ts > ?",
+            (idem_key, endpoint, now),
+        ).fetchone()
+        if not r:
+            return None
+        try:
+            body = json.loads(r["response_json"] or "{}")
+        except Exception:
+            body = {}
+        return {"status_code": int(r["status_code"] or 200), "body": body}
+
+
+def db_save_idempotency(idem_key: str, actor_id: str, endpoint: str, status_code: int, body: dict, ttl_seconds: int = 86400):
+    import time as _t
+    if not idem_key:
+        return
+    init_db_and_migrate()
+    now = _t.time()
+    with db_session() as conn:
+        conn.execute(
+            """INSERT OR REPLACE INTO idempotency_keys
+               (idem_key, actor_id, endpoint, status_code, response_json, created_ts, expires_ts)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (idem_key, str(actor_id or ""), endpoint, int(status_code), json.dumps(body, ensure_ascii=False), now, now + ttl_seconds),
+        )
+        conn.execute("DELETE FROM idempotency_keys WHERE expires_ts < ?", (now,))

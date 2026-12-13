@@ -231,13 +231,21 @@ def load_discounts_locally():
 
 
 def is_owner_admin(user_id, init_data: str = "") -> bool:
-    try:
-        if user_id and int(str(user_id).strip()) == OWNER_ADMIN_ID:
-            return True
-    except (ValueError, TypeError):
-        pass
-    if init_data and f'"id":{OWNER_ADMIN_ID}' in init_data.replace(" ", ""):
-        return True
+    if init_data:
+        try:
+            from ios_auth_helpers import verify_telegram_init_data
+            tg_user = verify_telegram_init_data(init_data)
+            if tg_user and int(tg_user.get("id", 0)) == OWNER_ADMIN_ID:
+                return True
+        except Exception:
+            return False
+        return False
+    if os.getenv("ALLOW_UNSIGNED_LOCAL_ADMIN", "0").strip().lower() in ("1", "true", "yes"):
+        try:
+            if user_id and int(str(user_id).strip()) == OWNER_ADMIN_ID:
+                return True
+        except (ValueError, TypeError):
+            pass
     return False
 
 
@@ -387,6 +395,7 @@ def apply_config_dict(cfg: dict, prune_missing: bool = False):
                 }
         save_discounts_locally()
 
+    _ensure_catalogs_integrity()
     CATALOG_VERSION += 1
 
 
@@ -428,27 +437,45 @@ def force_pull_config_from_cloud() -> tuple[bool, str]:
             cloud_cfg = json.loads(cloud_cfg)
         if isinstance(cloud_cfg, dict) and "prices" in cloud_cfg:
             apply_config_dict(cloud_cfg)
-            _apply_baseline_if_outdated(cloud_cfg)
-            save_config_locally()
+            upgraded = _apply_baseline_if_outdated(cloud_cfg, sync_cloud=True)
+            if not upgraded:
+                _ensure_catalogs_integrity()
+                save_config_locally()
             return True, "Конфигурация успешно загружена из Google Таблицы."
         return False, "В ответе Google Таблицы не найдена сохранённая конфигурация."
     except Exception as e:
         return False, f"Ошибка связи с Google Таблицей: {e}"
 
 
-def apply_warehouse_baseline_from_constants():
-    """Прайс и каталоги кессонов/баков из constants.py (после деплоя спецификации)."""
+def _ensure_catalogs_integrity():
+    """Гарантирует, что каталоги кессонов и баков (ЧП 8/24л и ГА >24л) никогда не остаются пустыми."""
     import constants as cmod
 
-    for k, v in cmod.PRICES.items():
+    if not KESSON_MODELS:
+        KESSON_MODELS.update(copy.deepcopy(cmod.BASELINE_KESSON_MODELS))
+    has_vfd = any(k in cmod.VFD_TANK_KEYS for k in TANK_CATALOG)
+    has_ga = any(k not in cmod.VFD_TANK_KEYS for k in TANK_CATALOG)
+    if not TANK_CATALOG or not has_vfd or not has_ga:
+        for k, v in cmod.BASELINE_TANK_CATALOG.items():
+            TANK_CATALOG.setdefault(k, copy.deepcopy(v))
+            PRICES.setdefault(k, float(v.get("price", 0)))
+
+
+def apply_warehouse_baseline_from_constants():
+    """Прайс и каталоги кессонов/баков из неизменяемого эталона constants.py."""
+    import constants as cmod
+
+    for k, v in cmod.BASELINE_PRICES.items():
         try:
             PRICES[k] = float(v)
         except (TypeError, ValueError):
             pass
+    fresh_kessons = copy.deepcopy(cmod.BASELINE_KESSON_MODELS)
+    fresh_tanks = copy.deepcopy(cmod.BASELINE_TANK_CATALOG)
     KESSON_MODELS.clear()
-    KESSON_MODELS.update(copy.deepcopy(cmod.KESSON_MODELS))
+    KESSON_MODELS.update(fresh_kessons)
     TANK_CATALOG.clear()
-    TANK_CATALOG.update(copy.deepcopy(cmod.TANK_CATALOG))
+    TANK_CATALOG.update(fresh_tanks)
     for code, m in KESSON_MODELS.items():
         if isinstance(m, dict) and "name" in m:
             ITEM_TRANSLATIONS.setdefault(code, {"ru": str(m["name"])})["ru"] = str(m["name"])
@@ -466,17 +493,26 @@ def _stored_baseline_revision(local_cfg: dict | None) -> int:
         return 0
 
 
-def _apply_baseline_if_outdated(local_cfg: dict | None) -> bool:
+def _apply_baseline_if_outdated(local_cfg: dict | None, sync_cloud: bool = False) -> bool:
     global CATALOG_VERSION
+    import constants as cmod
+
     stored = _stored_baseline_revision(local_cfg)
-    if stored >= WAREHOUSE_BASELINE_REVISION:
+    corrupted = (
+        not KESSON_MODELS
+        or not any(k in cmod.VFD_TANK_KEYS for k in TANK_CATALOG)
+        or not any(k not in cmod.VFD_TANK_KEYS for k in TANK_CATALOG)
+    )
+    if stored >= WAREHOUSE_BASELINE_REVISION and not corrupted:
         return False
     apply_warehouse_baseline_from_constants()
     CATALOG_VERSION += 1
-    save_config_locally()
+    saved_cfg = save_config_locally()
+    if sync_cloud:
+        sync_config_to_cloud(saved_cfg)
     print(
         f"[CONFIG] Warehouse baseline v{WAREHOUSE_BASELINE_REVISION} "
-        f"(было v{stored}) — прайс из constants.py"
+        f"(было v{stored}, corrupted={corrupted}) — прайс и каталоги восстановлены из constants.py"
     )
     return True
 

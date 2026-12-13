@@ -17,7 +17,17 @@ MAX_AUDIT_ENTRIES = 500
 MAX_SNAPSHOTS = 20
 
 
-def log_audit_event(actor: str, action: str, entity_id: str = "", summary: str = "", details: dict = None):
+def log_audit_event(
+    actor: str,
+    action: str,
+    entity_id: str = "",
+    summary: str = "",
+    details: dict = None,
+    *,
+    old_value=None,
+    new_value=None,
+    reason: str = "",
+):
     init_db_and_migrate()
     entry = {
         "id": str(uuid.uuid4())[:8],
@@ -27,19 +37,21 @@ def log_audit_event(actor: str, action: str, entity_id: str = "", summary: str =
         "entity_id": str(entity_id or ""),
         "summary": str(summary or ""),
         "details": details or {},
+        "old_value": old_value,
+        "new_value": new_value,
+        "reason": str(reason or ""),
     }
     with db_session() as conn:
         conn.execute(
-            """INSERT OR REPLACE INTO audit_log (id, ts, actor, action, entity_id, summary, details_json)
-               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            """INSERT OR REPLACE INTO audit_log
+               (id, ts, actor, action, entity_id, summary, details_json, old_value_json, new_value_json, reason)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
-                entry["id"],
-                entry["ts"],
-                entry["actor"],
-                entry["action"],
-                entry["entity_id"],
-                entry["summary"],
+                entry["id"], entry["ts"], entry["actor"], entry["action"], entry["entity_id"], entry["summary"],
                 json.dumps(entry["details"], ensure_ascii=False),
+                json.dumps(old_value, ensure_ascii=False) if old_value is not None else None,
+                json.dumps(new_value, ensure_ascii=False) if new_value is not None else None,
+                entry["reason"],
             ),
         )
         conn.execute(
@@ -57,18 +69,28 @@ def get_audit_log(limit: int = 100) -> list:
     out = []
     with db_session() as conn:
         for r in conn.execute("SELECT * FROM audit_log ORDER BY ts DESC LIMIT ?", (lim,)):
+            cols = set(r.keys())
             try:
                 det = json.loads(r["details_json"] or "{}")
             except Exception:
                 det = {}
+            old_v = new_v = None
+            if "old_value_json" in cols and r["old_value_json"]:
+                try:
+                    old_v = json.loads(r["old_value_json"])
+                except Exception:
+                    old_v = r["old_value_json"]
+            if "new_value_json" in cols and r["new_value_json"]:
+                try:
+                    new_v = json.loads(r["new_value_json"])
+                except Exception:
+                    new_v = r["new_value_json"]
             out.append({
-                "id": str(r["id"]),
-                "ts": str(r["ts"]),
-                "actor": str(r["actor"]),
-                "action": str(r["action"]),
-                "entity_id": str(r["entity_id"]),
-                "summary": str(r["summary"]),
-                "details": det,
+                "id": str(r["id"]), "ts": str(r["ts"]), "actor": str(r["actor"]),
+                "action": str(r["action"]), "entity_id": str(r["entity_id"]),
+                "summary": str(r["summary"]), "details": det,
+                "old_value": old_v, "new_value": new_v,
+                "reason": str(r["reason"] or "") if "reason" in cols else "",
             })
     return out
 
