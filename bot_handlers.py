@@ -20,6 +20,9 @@ from calc_module import (
     ACTIVE_ORDERS,
     get_active_order,
     persist_active_orders,
+    toggle_order_item_collected,
+    get_order_lock,
+    refresh_active_orders_from_db,
     ADMIN_CHAT_IDS,
     MESSAGES,
     ALL_CATALOG_ITEMS,
@@ -28,6 +31,7 @@ from calc_module import (
 from admin_config import (
     CONFIG_FILE_PATH,
     is_owner_admin,
+    is_telegram_bot_owner,
     get_full_config,
     apply_config_dict,
     save_config_locally,
@@ -203,6 +207,7 @@ def _recover_order_from_telegram_message(order_id: str, message) -> tuple[dict |
         "status": "active",
         "payment_status": "unpaid",
         "works_agreed": False,
+        "warehouse_confirmed": bool(btn_states),
         "admin_messages": [
             {"chat_id": message.chat.id, "message_id": message.message_id}
         ],
@@ -228,17 +233,73 @@ def _get_or_recover_order(raw_order_id: str, message=None) -> tuple[dict | None,
     return None, oid
 
 
+_MSG_EDIT_LOCKS = {}
+_MSG_EDIT_LOCKS_GUARD = _threading.Lock()
+_LAST_SENT_KB_REV = {}
+_SEEN_CALLBACK_IDS = []
+_SEEN_CALLBACK_SET = set()
+_SEEN_CALLBACK_LOCK = _threading.Lock()
+
+
+def _get_msg_edit_lock(chat_id, message_id) -> _threading.Lock:
+    key = (int(chat_id), int(message_id))
+    with _MSG_EDIT_LOCKS_GUARD:
+        lk = _MSG_EDIT_LOCKS.get(key)
+        if lk is None:
+            lk = _threading.Lock()
+            _MSG_EDIT_LOCKS[key] = lk
+        return lk
+
+
+def _mark_callback_seen(call_id: str) -> bool:
+    cid = str(call_id or "").strip()
+    if not cid:
+        return False
+    with _SEEN_CALLBACK_LOCK:
+        if cid in _SEEN_CALLBACK_SET:
+            return True
+        _SEEN_CALLBACK_SET.add(cid)
+        _SEEN_CALLBACK_IDS.append(cid)
+        if len(_SEEN_CALLBACK_IDS) > 1000:
+            old = _SEEN_CALLBACK_IDS.pop(0)
+            _SEEN_CALLBACK_SET.discard(old)
+    return False
+
+
+def _refresh_telegram_message_keyboard(chat_id, message_id, order_id: str, min_rev: int = 0) -> None:
+    if not chat_id or not message_id:
+        return
+    key = (int(chat_id), int(message_id))
+    lk = _get_msg_edit_lock(chat_id, message_id)
+    with lk:
+        order, oid = get_active_order(order_id)
+        if not order:
+            return
+        cur_rev = int(order.get("_rev") or 0)
+        last_rev = int(_LAST_SENT_KB_REV.get(key, -1))
+        if cur_rev > 0 and cur_rev <= last_rev and cur_rev >= min_rev:
+            return
+        new_kb = make_warehouse_keyboard(oid)
+        if not new_kb:
+            return
+        try:
+            bot.edit_message_reply_markup(chat_id=chat_id, message_id=message_id, reply_markup=new_kb)
+            _LAST_SENT_KB_REV[key] = cur_rev
+        except Exception as ed_err:
+            if "message is not modified" in str(ed_err).lower():
+                _LAST_SENT_KB_REV[key] = cur_rev
+            else:
+                print(f"[TG KB EDIT WARN] chat={chat_id} msg={message_id}: {ed_err}")
+
+
 def sync_order_telegram_keyboards(order_id: str, exclude_chat_id=None, exclude_message_id=None):
-    """Фоново синхронизирует галочки/статус заказа во всех чатах администраторов Telegram."""
     order, oid = get_active_order(order_id)
     if not order:
         return
     admin_msgs = list(order.get("admin_messages") or [])
     if not admin_msgs:
         return
-    new_kb = make_warehouse_keyboard(oid)
-    if not new_kb:
-        return
+    target_rev = int(order.get("_rev") or 0)
 
     def _sync():
         for entry in admin_msgs:
@@ -246,18 +307,102 @@ def sync_order_telegram_keyboards(order_id: str, exclude_chat_id=None, exclude_m
             mid = entry.get("message_id")
             if not cid or not mid:
                 continue
-            if exclude_chat_id is not None and cid == exclude_chat_id and mid == exclude_message_id:
+            if exclude_chat_id is not None and int(cid) == int(exclude_chat_id) and int(mid) == int(exclude_message_id):
                 continue
-            try:
-                bot.edit_message_reply_markup(chat_id=cid, message_id=mid, reply_markup=new_kb)
-            except Exception:
-                pass
+            _refresh_telegram_message_keyboard(cid, mid, oid, min_rev=target_rev)
 
     _threading.Thread(target=_sync, daemon=True).start()
 
 
+def _format_mounting_card_telegram_html(order_id: str, card: dict) -> str:
+    materials = card.get("materials") or []
+    works = card.get("works") or []
+    mat_sum = sum(float(x.get("qty", 0)) * float(x.get("price", 0)) for x in materials)
+    wrk_sum = sum(float(x.get("qty", 0)) * float(x.get("price", 0)) for x in works)
+    total_sum = float(card.get("total_sum") or (mat_sum + wrk_sum))
+    prepay = float(card.get("prepayment") or 0.0)
+    pay_method = str(card.get("payment_method") or "Наличные")
+    is_cashless = "безнал" in pay_method.lower() or "invoice" in pay_method.lower()
+    to_collect = max(0.0, round(total_sum - prepay, 2))
+    to_office_manual = card.get("to_office_manual")
+    to_office = float(to_office_manual) if isinstance(to_office_manual, (int, float)) else to_collect
+
+    collect_txt = "Оплата без нал" if is_cashless else f"{to_collect:,.0f} ₽".replace(",", " ")
+    office_txt = "Оплата без нал" if is_cashless else f"{to_office:,.0f} ₽".replace(",", " ")
+    sal = card.get("foreman_salary")
+    sal_txt = f"{float(sal):,.0f} ₽".replace(",", " ") if isinstance(sal, (int, float)) else "не задана (вручную)"
+
+    lines = [
+        f"📋 <b>МОНТАЖНАЯ КАРТОЧКА ЗАКАЗА #{order_id}</b>",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"📍 <b>Адрес объекта:</b> <code>{card.get('address') or '—'}</code>",
+        f"👤 <b>Клиент:</b> {card.get('client_name') or '—'}",
+        f"📱 <b>Телефон клиента:</b> <code>{card.get('client_phone') or '—'}</code>",
+        f"🏢 <b>B2B-партнёр:</b> {card.get('partner_name') or '—'}",
+        f"📞 <b>Телефон партнёра:</b> <code>{card.get('partner_phone') or '—'}</code>",
+        f"📅 <b>Дата монтажа:</b> {card.get('mounting_date') or '—'}",
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"📦 <b>1. МАТЕРИАЛЫ ({len(materials)} поз.) — {mat_sum:,.0f} ₽</b>".replace(",", " "),
+    ]
+    for i, it in enumerate(materials[:18], 1):
+        q = f"{float(it['qty']):g}"
+        lines.append(f"  {i}. {str(it['name'])[:42]} — {q} {it['unit']} ({float(it['qty'])*float(it['price']):,.0f} ₽)".replace(",", " "))
+    if len(materials) > 18:
+        lines.append(f"  <i>...и ещё {len(materials) - 18} поз. (полностью в Excel)</i>")
+
+    lines.append("")
+    lines.append(f"🛠 <b>2. РАБОТЫ ({len(works)} поз.) — {wrk_sum:,.0f} ₽</b>".replace(",", " "))
+    if works:
+        for i, it in enumerate(works[:12], 1):
+            q = f"{float(it['qty']):g}"
+            lines.append(f"  {i}. {str(it['name'])[:42]} — {q} {it['unit']} ({float(it['qty'])*float(it['price']):,.0f} ₽)".replace(",", " "))
+        if len(works) > 12:
+            lines.append(f"  <i>...и ещё {len(works) - 12} поз. (полностью в Excel)</i>")
+    else:
+        lines.append("  <i>— работ нет —</i>")
+
+    lines.extend([
+        "━━━━━━━━━━━━━━━━━━━━",
+        f"💳 <b>Способ оплаты:</b> <b>{pay_method}</b>",
+        f"💰 <b>Итого по заказу:</b> {total_sum:,.0f} ₽".replace(",", " "),
+        f"💵 <b>Предоплата:</b> {prepay:,.0f} ₽".replace(",", " "),
+        f"👷 <b>Забрать бригадиру:</b> <b>{collect_txt}</b>",
+        f"🏛 <b>Отдать в офис:</b> <b>{office_txt}</b>",
+        f"🧾 <b>ЗП Бригадира:</b> {sal_txt}",
+    ])
+    return "\n".join(lines)
+
+
+def _send_admin_mounting_card(chat_id: int, order_id: str, order: dict, *, send_excel: bool = True):
+    from mounting_card_excel import card_dict_from_order, build_mounting_card_xlsx_bytes
+    card = card_dict_from_order(order_id, order)
+    text_html = _format_mounting_card_telegram_html(order_id, card)
+    kb = tele_types.InlineKeyboardMarkup(row_width=2)
+    kb.row(
+        tele_types.InlineKeyboardButton("💵 Наличные", callback_data=f"mcpay_{order_id}_cash"),
+        tele_types.InlineKeyboardButton("📑 Оплата без нал", callback_data=f"mcpay_{order_id}_invoice"),
+    )
+    kb.add(
+        tele_types.InlineKeyboardButton("📊 Скачать Excel (Админ + Бригадир)", callback_data=f"mcardxl_{order_id}"),
+        tele_types.InlineKeyboardButton("👷 Excel для бригадира (БЕЗ ЦЕН)", callback_data=f"mcardf_{order_id}"),
+    )
+    bot.send_message(chat_id, text_html, parse_mode="HTML", reply_markup=kb)
+    if send_excel:
+        xlsx_bytes = build_mounting_card_xlsx_bytes(card, role="admin")
+        bio = _io.BytesIO(xlsx_bytes)
+        bio.name = f"Карточка_монтажа_{order_id}.xlsx"
+        bot.send_document(
+            chat_id,
+            bio,
+            caption=f"📋 <b>Монтажная карточка #{order_id}</b> (2 листа: Администратор + Бригадир без цен)",
+            parse_mode="HTML",
+        )
+
+
 @bot.callback_query_handler(func=lambda call: True)
 def handle_callbacks(call):
+    if _mark_callback_seen(getattr(call, "id", "")):
+        return
     try:
         _handle_callbacks_inner(call)
     except Exception as cb_err:
@@ -275,7 +420,7 @@ def _handle_callbacks_inner(call):
         return
 
     if data == "admin_db_backup_now":
-        if not is_owner_admin(call.from_user.id):
+        if not is_telegram_bot_owner(call.from_user.id):
             bot.answer_callback_query(call.id, "Доступ запрещён")
             return
         try:
@@ -287,7 +432,7 @@ def _handle_callbacks_inner(call):
         return
 
     if data == "admin_export_cfg":
-        if not is_owner_admin(call.from_user.id):
+        if not is_telegram_bot_owner(call.from_user.id):
             bot.answer_callback_query(call.id, "Доступ запрещён")
             return
         save_config_locally()
@@ -300,7 +445,7 @@ def _handle_callbacks_inner(call):
         return
 
     if data == "admin_export_xlsx":
-        if not is_owner_admin(call.from_user.id):
+        if not is_telegram_bot_owner(call.from_user.id):
             bot.answer_callback_query(call.id, "Доступ запрещён")
             return
         try:
@@ -319,7 +464,7 @@ def _handle_callbacks_inner(call):
         return
 
     if data == "admin_export_analytics":
-        if not is_owner_admin(call.from_user.id):
+        if not is_telegram_bot_owner(call.from_user.id):
             bot.answer_callback_query(call.id, "Доступ запрещён")
             return
         try:
@@ -337,8 +482,93 @@ def _handle_callbacks_inner(call):
             bot.answer_callback_query(call.id, f"Ошибка: {e}")
         return
 
+    if data == "admin_mounting_cards":
+        if not is_telegram_bot_owner(call.from_user.id):
+            bot.answer_callback_query(call.id, "Доступно только администратору", show_alert=True)
+            return
+        refresh_active_orders_from_db()
+        if not ACTIVE_ORDERS:
+            bot.answer_callback_query(call.id, "Заказов пока нет")
+            return
+        kb_list = tele_types.InlineKeyboardMarkup(row_width=1)
+        for oid, ord_obj in list(ACTIVE_ORDERS.items())[-15:][::-1]:
+            cname = str(ord_obj.get("client_name") or "Заказчик")[:20]
+            tot = float(ord_obj.get("total_sum") or 0)
+            st_icon = {"active": "🟡", "completed": "🟢", "paid": "✅", "cancelled": "❌"}.get(str(ord_obj.get("status", "active")), "📦")
+            kb_list.add(tele_types.InlineKeyboardButton(f"{st_icon} #{oid} • {cname} ({tot:,.0f} ₽)".replace(",", " "), callback_data=f"mcard_{oid}"))
+        bot.answer_callback_query(call.id)
+        bot.send_message(call.message.chat.id, "📋 <b>Выберите заказ для открытия монтажной карточки:</b>", parse_mode="HTML", reply_markup=kb_list)
+        return
+
+    if data.startswith("mcard_"):
+        if not is_telegram_bot_owner(call.from_user.id):
+            bot.answer_callback_query(call.id, "Карточка администратора доступна только владельцу", show_alert=True)
+            return
+        raw_oid = data.split("_", 1)[1]
+        order, order_id = _get_or_recover_order(raw_oid, call.message)
+        if not order:
+            bot.answer_callback_query(call.id, f"Заказ #{raw_oid} не найден", show_alert=True)
+            return
+        bot.answer_callback_query(call.id, f"Открываю карточку #{order_id} 📋")
+        _send_admin_mounting_card(call.message.chat.id, order_id, order, send_excel=True)
+        return
+
+    if data.startswith("mcardxl_"):
+        if not is_telegram_bot_owner(call.from_user.id):
+            bot.answer_callback_query(call.id, "Доступ запрещён", show_alert=True)
+            return
+        raw_oid = data.split("_", 1)[1]
+        order, order_id = _get_or_recover_order(raw_oid, call.message)
+        if not order:
+            bot.answer_callback_query(call.id, "Заказ не найден")
+            return
+        from mounting_card_excel import card_dict_from_order, build_mounting_card_xlsx_bytes
+        bio = _io.BytesIO(build_mounting_card_xlsx_bytes(card_dict_from_order(order_id, order), role="admin"))
+        bio.name = f"Карточка_монтажа_{order_id}.xlsx"
+        bot.answer_callback_query(call.id, "Отправляю Excel (Админ) 📊")
+        bot.send_document(call.message.chat.id, bio, caption=f"📋 Карточка монтажа #{order_id} (Администратор + Бригадир)")
+        return
+
+    if data.startswith("mcardf_"):
+        if not is_telegram_bot_owner(call.from_user.id):
+            bot.answer_callback_query(call.id, "Доступ запрещён", show_alert=True)
+            return
+        raw_oid = data.split("_", 1)[1]
+        order, order_id = _get_or_recover_order(raw_oid, call.message)
+        if not order:
+            bot.answer_callback_query(call.id, "Заказ не найден")
+            return
+        from mounting_card_excel import card_dict_from_order, build_mounting_card_xlsx_bytes
+        bio = _io.BytesIO(build_mounting_card_xlsx_bytes(card_dict_from_order(order_id, order), role="foreman"))
+        bio.name = f"Карточка_бригадира_{order_id}.xlsx"
+        bot.answer_callback_query(call.id, "Отправляю карточку бригадира (без цен) 👷")
+        bot.send_document(call.message.chat.id, bio, caption=f"👷 <b>Карточка бригадира #{order_id}</b> (строго БЕЗ цен позиций)", parse_mode="HTML")
+        return
+
+    if data.startswith("mcpay_"):
+        if not is_telegram_bot_owner(call.from_user.id):
+            bot.answer_callback_query(call.id, "Доступ запрещён", show_alert=True)
+            return
+        raw_oid, pm_code = data[len("mcpay_"):].rsplit("_", 1)
+        with get_order_lock(raw_oid):
+            order, order_id = _get_or_recover_order(raw_oid, call.message)
+            if not order:
+                bot.answer_callback_query(call.id, "Заказ не найден")
+                return
+            order["payment_method"] = "invoice" if pm_code == "invoice" else "cash"
+            ACTIVE_ORDERS[order_id] = order
+            persist_active_orders(order_id)
+        bot.answer_callback_query(call.id, "Способ оплаты: " + ("Оплата без нал 📑" if pm_code == "invoice" else "Наличные 💵"))
+        from mounting_card_excel import card_dict_from_order
+        new_html = _format_mounting_card_telegram_html(order_id, card_dict_from_order(order_id, order))
+        try:
+            bot.edit_message_text(new_html, chat_id=call.message.chat.id, message_id=call.message.message_id, parse_mode="HTML", reply_markup=call.message.reply_markup)
+        except Exception:
+            pass
+        return
+
     if data.startswith("xlcommit_"):
-        if not is_owner_admin(call.from_user.id):
+        if not is_telegram_bot_owner(call.from_user.id):
             bot.answer_callback_query(call.id, "Доступ запрещён")
             return
         token = data.split("_", 1)[1]
@@ -377,15 +607,7 @@ def _handle_callbacks_inner(call):
         manager_name = get_admin_name(call.from_user.id)
         confirm_warehouse_reservation(order_id, manager_name)
         order = get_active_order(order_id)[0]
-        new_kb = make_warehouse_keyboard(order_id)
-        try:
-            bot.edit_message_reply_markup(
-                chat_id=call.message.chat.id,
-                message_id=call.message.message_id,
-                reply_markup=new_kb,
-            )
-        except Exception:
-            pass
+        _refresh_telegram_message_keyboard(call.message.chat.id, call.message.message_id, order_id)
         sync_order_telegram_keyboards(
             order_id,
             exclude_chat_id=call.message.chat.id,
@@ -430,18 +652,18 @@ def _handle_callbacks_inner(call):
             bot.answer_callback_query(call.id, "Сначала подтвердите заказ на складе")
             return
 
-        order["collected"][item_idx] = not order["collected"][item_idx]
-        persist_active_orders(order_id)
-        new_kb = make_warehouse_keyboard(order_id)
+        order, order_id, new_state, rev = toggle_order_item_collected(order_id, item_idx)
+        if not order:
+            bot.answer_callback_query(call.id, "Заказ не найден")
+            return
+        st = "взят со склада ✅" if new_state else "снят с отметки ❌"
+        item_label = str(order["items"][item_idx].get("name") or "Позиция")[:140]
         try:
-            bot.edit_message_reply_markup(chat_id=call.message.chat.id, message_id=call.message.message_id, reply_markup=new_kb)
+            bot.answer_callback_query(call.id, f"{item_label}: {st}")
         except Exception:
             pass
+        _refresh_telegram_message_keyboard(call.message.chat.id, call.message.message_id, order_id, min_rev=rev)
         sync_order_telegram_keyboards(order_id, exclude_chat_id=call.message.chat.id, exclude_message_id=call.message.message_id)
-
-        st = "взят со склада ✅" if order["collected"][item_idx] else "снят с отметки ❌"
-        item_label = str(order["items"][item_idx].get("name") or "Позиция")[:140]
-        bot.answer_callback_query(call.id, f"{item_label}: {st}")
 
     elif data.startswith("agree_"):
         order_id = data.split("_", 1)[1]
@@ -862,7 +1084,7 @@ def process_cancel_reason(message, order_id, original_msg_id):
 
 @bot.message_handler(commands=['admin'])
 def handle_admin_cmd(message):
-    if not is_owner_admin(message.from_user.id):
+    if not is_telegram_bot_owner(message.from_user.id):
         return
     render_url = os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
     admin_app_url = f"{render_url}/app?v={ASSET_VERSION}&spec={WAREHOUSE_BASELINE_REVISION}&admin=1"
@@ -871,6 +1093,7 @@ def handle_admin_cmd(message):
     kb = tele_types.InlineKeyboardMarkup(row_width=1)
     kb.add(
         tele_types.InlineKeyboardButton("👑 ОТКРЫТЬ АДМИН-ПАНЕЛЬ УПРАВЛЕНИЯ", web_app=tele_types.WebAppInfo(url=admin_app_url)),
+        tele_types.InlineKeyboardButton("📋 Монтажные карточки заказов (Админ / Бригадир)", callback_data="admin_mounting_cards"),
         tele_types.InlineKeyboardButton("📊 Скачать прайс и остатки Excel (.xlsx)", callback_data="admin_export_xlsx"),
         tele_types.InlineKeyboardButton("📈 Выгрузить аналитику заказов (.xlsx)", callback_data="admin_export_analytics"),
         tele_types.InlineKeyboardButton("🗄 Горячий бэкап базы данных (.zip)", callback_data="admin_db_backup_now"),
@@ -889,7 +1112,7 @@ def handle_admin_cmd(message):
 
 @bot.message_handler(content_types=['document'])
 def handle_admin_document_restore(message):
-    if not is_owner_admin(message.from_user.id):
+    if not is_telegram_bot_owner(message.from_user.id):
         return
     doc = message.document
     if not doc or not doc.file_name:

@@ -230,6 +230,14 @@ def load_discounts_locally():
         save_discounts_locally()
 
 
+def is_telegram_bot_owner(tg_user_id) -> bool:
+    """Проверка владельца строго внутри обработчиков Telegram Bot API (доверенный webhook)."""
+    try:
+        return bool(tg_user_id) and int(str(tg_user_id).strip()) == OWNER_ADMIN_ID
+    except (ValueError, TypeError):
+        return False
+
+
 def is_owner_admin(user_id, init_data: str = "") -> bool:
     if init_data:
         try:

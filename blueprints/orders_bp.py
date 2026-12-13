@@ -26,6 +26,8 @@ from calc_module import (
     ACTIVE_ORDERS,
     get_active_order,
     persist_active_orders,
+    toggle_order_item_collected,
+    get_order_lock,
     ADMIN_CHAT_IDS,
     MESSAGES,
     YANDEX_MAPS_URL,
@@ -539,31 +541,23 @@ def api_ios_toggle_item():
                 return raw_col.strip().lower() in ("1", "true", "yes", "on")
             return bool(raw_col)
 
+        target_idx = None
         if item_index is not None and str(item_index).strip() != "":
-            idx = int(item_index)
-            if idx < 0 or idx >= len(items):
-                return jsonify({"status": "error", "message": "Позиция не найдена в заказе"}), 404
-            if is_non_physical_service_item(items[idx]):
-                order["collected"][idx] = True
-            else:
-                order["collected"][idx] = _resolve_target_bool(collected[idx])
+            target_idx = int(item_index)
         elif item_key:
-            matched = False
             for idx, it in enumerate(items):
                 k = str(it.get("item_key") or it.get("code") or f"item_{idx}")
                 if k == item_key or str(it.get("name", "")) == item_key:
-                    if is_non_physical_service_item(it):
-                        order["collected"][idx] = True
-                    else:
-                        order["collected"][idx] = _resolve_target_bool(collected[idx])
-                    matched = True
+                    target_idx = idx
                     break
-            if not matched:
-                return jsonify({"status": "error", "message": "Позиция не найдена в заказе"}), 404
         else:
             return jsonify({"status": "error", "message": "Укажите item_index или item_key"}), 400
 
-        persist_active_orders(order_id)
+        if target_idx is None or target_idx < 0 or target_idx >= len(items):
+            return jsonify({"status": "error", "message": "Позиция не найдена в заказе"}), 404
+
+        target_bool = None if raw_col is None else _resolve_target_bool(collected[target_idx])
+        order, order_id, _, _ = toggle_order_item_collected(order_id, target_idx, target_state=target_bool)
         try:
             from bot_handlers import sync_order_telegram_keyboards
             sync_order_telegram_keyboards(order_id)
@@ -1160,10 +1154,130 @@ def api_v2_order_mounting_card_xlsx(order_id):
         return jsonify({"status": "error", "message": "Нет доступа к чужому монтажному заданию"}), 403
     from mounting_card_excel import card_dict_from_order, build_mounting_card_xlsx_bytes
     card = card_dict_from_order(oid, order)
-    xlsx_bytes = build_mounting_card_xlsx_bytes(card, role=role)
+    export_role = "foreman" if (role == ROLE_FOREMAN or str(request.args.get("view") or "").lower() == "foreman") else "admin"
+    xlsx_bytes = build_mounting_card_xlsx_bytes(card, role=export_role)
     return send_file(
         _io.BytesIO(xlsx_bytes),
         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         as_attachment=True,
         download_name=f"mishka_mounting_card_{oid}.xlsx",
     )
+
+
+@orders_bp.route("/api/v2/orders/<order_id>/mounting_card", methods=["GET", "POST"])
+def api_v2_order_mounting_card(order_id):
+    data = (request.json or {}) if request.method == "POST" else {}
+    actor = resolve_authenticated_actor(data)
+    if not actor:
+        return jsonify({"status": "error", "message": "Требуется авторизация"}), 401
+    role = normalize_role(actor.get("role"))
+    if role not in (ROLE_ADMIN, ROLE_FOREMAN):
+        return jsonify({"status": "error", "message": "Монтажная карточка доступна только администратору и бригадиру"}), 403
+
+    if request.method == "POST":
+        if role != ROLE_ADMIN:
+            return jsonify({"status": "error", "message": "Редактировать финансовые поля карточки может только администратор"}), 403
+        with get_order_lock(order_id):
+            order, oid = get_active_order(order_id)
+            if not order:
+                return jsonify({"status": "error", "message": f"Заказ #{order_id} не найден"}), 404
+            old_snap = {
+                "payment_method": order.get("payment_method"),
+                "paid_confirmed": order.get("paid_confirmed"),
+                "foreman_salary": order.get("foreman_salary"),
+                "to_office_manual": order.get("to_office_manual"),
+            }
+            raw = order.setdefault("raw_data", {})
+            if "payment_method" in data:
+                pm = str(data.get("payment_method") or "").strip().lower()
+                if pm in ("безнал", "invoice", "счёт", "счет"):
+                    order["payment_method"] = "invoice"
+                elif pm in ("перевод", "bank_transfer"):
+                    order["payment_method"] = "bank_transfer"
+                else:
+                    order["payment_method"] = "cash"
+            if "prepayment" in data or "paid_confirmed" in data:
+                order["paid_confirmed"] = max(0.0, float(data.get("paid_confirmed", data.get("prepayment")) or 0.0))
+            if "foreman_salary" in data:
+                v = data.get("foreman_salary")
+                order["foreman_salary"] = None if (v is None or str(v).strip() == "") else float(v)
+            if "to_office_manual" in data:
+                v = data.get("to_office_manual")
+                order["to_office_manual"] = None if (v is None or str(v).strip() == "") else float(v)
+            if "client_name" in data:
+                raw["end_client_name"] = str(data.get("client_name") or "").strip()
+            if "client_phone" in data:
+                cp = str(data.get("client_phone") or "").strip()
+                order["customer_phone"] = cp
+                raw["customer_phone"] = cp
+            if "address" in data:
+                addr = str(data.get("address") or "").strip()
+                order["delivery_address"] = addr
+                raw["delivery_address"] = addr
+            if "mounting_date" in data:
+                raw["delivery_time"] = str(data.get("mounting_date") or "").strip()
+            if "foreman_note" in data:
+                order["assigned_foreman_name"] = str(data.get("foreman_note") or "").strip()
+            ACTIVE_ORDERS[oid] = order
+            persist_active_orders(oid)
+            log_audit_event(
+                str(actor.get("email") or actor.get("id")),
+                "mounting_card_update",
+                oid,
+                f"Обновлена монтажная карточка #{oid}",
+                old_value=old_snap,
+                new_value={
+                    "payment_method": order.get("payment_method"),
+                    "paid_confirmed": order.get("paid_confirmed"),
+                    "foreman_salary": order.get("foreman_salary"),
+                    "to_office_manual": order.get("to_office_manual"),
+                },
+            )
+
+    order, oid = get_active_order(order_id)
+    if not order:
+        return jsonify({"status": "error", "message": f"Заказ #{order_id} не найден"}), 404
+    if role == ROLE_FOREMAN and not foreman_assigned_to_order(order, actor):
+        return jsonify({"status": "error", "message": "Нет доступа к чужому монтажному заданию"}), 403
+
+    from mounting_card_excel import card_dict_from_order
+    card = card_dict_from_order(oid, order)
+    mat_sum = round(sum(x["qty"] * x["price"] for x in card["materials"]), 2)
+    wrk_sum = round(sum(x["qty"] * x["price"] for x in card["works"]), 2)
+    total_sum = float(card.get("total_sum") or (mat_sum + wrk_sum))
+    prepay = float(card.get("prepayment") or 0.0)
+    is_cashless = "безнал" in str(card.get("payment_method") or "").lower()
+    to_collect = max(0.0, round(total_sum - prepay, 2))
+    to_office_manual = card.get("to_office_manual")
+    to_office = float(to_office_manual) if isinstance(to_office_manual, (int, float)) else to_collect
+
+    if role == ROLE_FOREMAN:
+        safe_card = {
+            "order_number": card["order_number"],
+            "mounting_date": card["mounting_date"],
+            "address": card["address"],
+            "client_name": card["client_name"],
+            "client_phone": card["client_phone"],
+            "partner_name": card["partner_name"],
+            "partner_phone": card["partner_phone"],
+            "foreman_note": card["foreman_note"],
+            "payment_method": card["payment_method"],
+            "is_cashless": is_cashless,
+            "total_sum": total_sum,
+            "prepayment": prepay,
+            "to_collect": 0.0 if is_cashless else to_collect,
+            "to_collect_text": "Оплата без нал" if is_cashless else f"{to_collect:,.0f} ₽".replace(",", " "),
+            "to_office_text": "Оплата без нал" if is_cashless else f"{to_office:,.0f} ₽".replace(",", " "),
+            "materials": [{"name": m["name"], "unit": m["unit"], "qty": m["qty"], "provided_by": m["provided_by"]} for m in card["materials"]],
+            "works": [{"name": w["name"], "unit": w["unit"], "qty": w["qty"], "note": w["note"]} for w in card["works"]],
+        }
+        return jsonify({"status": "ok", "data": safe_card}), 200
+
+    card["materials_sum"] = mat_sum
+    card["works_sum"] = wrk_sum
+    card["is_cashless"] = is_cashless
+    card["to_collect"] = 0.0 if is_cashless else to_collect
+    card["to_collect_text"] = "Оплата без нал" if is_cashless else f"{to_collect:,.0f} ₽".replace(",", " ")
+    card["to_office"] = 0.0 if is_cashless else to_office
+    card["to_office_text"] = "Оплата без нал" if is_cashless else f"{to_office:,.0f} ₽".replace(",", " ")
+    return jsonify({"status": "ok", "data": card}), 200

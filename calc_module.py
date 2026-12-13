@@ -24,6 +24,17 @@ YANDEX_MAPS_URL = "https://yandex.ru/navi?text=56.047416,37.538633&si=vuyt53qwey
 ACTIVE_ORDERS = {}
 REGISTERED_SHEET_ORDERS = set()
 _ORDERS_MEM_LOCK = threading.RLock()
+_ORDER_LOCKS = {}
+
+
+def get_order_lock(order_id: str) -> threading.RLock:
+    oid = str(order_id or "").strip().lstrip("#").strip().lower()
+    with _ORDERS_MEM_LOCK:
+        lk = _ORDER_LOCKS.get(oid)
+        if lk is None:
+            lk = threading.RLock()
+            _ORDER_LOCKS[oid] = lk
+        return lk
 
 from storage_utils import resolve_data_file, read_json_safe, atomic_write_json
 from db_layer import db_load_all_orders, db_save_all_orders, db_load_single_order, db_save_single_order
@@ -68,12 +79,16 @@ def persist_active_orders(order_id: str = None):
     with _ORDERS_MEM_LOCK:
         try:
             if order_id and str(order_id) in ACTIVE_ORDERS:
-                db_save_single_order(str(order_id), ACTIVE_ORDERS[str(order_id)])
+                ord_obj = ACTIVE_ORDERS[str(order_id)]
+                ord_obj["_rev"] = int(ord_obj.get("_rev") or 0) + 1
+                db_save_single_order(str(order_id), ord_obj)
             else:
+                for _k, _v in ACTIVE_ORDERS.items():
+                    if isinstance(_v, dict) and "_rev" not in _v:
+                        _v["_rev"] = 1
                 db_save_all_orders(ACTIVE_ORDERS)
         except Exception as e:
             print(f"[DB ORDERS SAVE ERR] {e}")
-        # Не затираем активные заказы других воркеров в JSON-зеркале
         try:
             merged = read_json_safe(ACTIVE_ORDERS_PATH, {})
             if not isinstance(merged, dict):
@@ -85,22 +100,32 @@ def persist_active_orders(order_id: str = None):
 
 
 def refresh_active_orders_from_db():
-    """Подтягивает свежие заказы и изменения статусов из SQLite (защита при multi-worker)."""
+    """Подтягивает свежие заказы из SQLite, не откатывая более свежую ревизию в RAM."""
     with _ORDERS_MEM_LOCK:
         try:
             db_orders = db_load_all_orders()
             if isinstance(db_orders, dict) and db_orders:
                 for k, v in db_orders.items():
-                    if isinstance(v, dict):
-                        ACTIVE_ORDERS[str(k)] = _normalize_order_collection_state(v)
+                    if not isinstance(v, dict):
+                        continue
+                    ks = str(k)
+                    cur = ACTIVE_ORDERS.get(ks)
+                    if isinstance(cur, dict) and int(cur.get("_rev") or 0) > int(v.get("_rev") or 0):
+                        continue
+                    ACTIVE_ORDERS[ks] = _normalize_order_collection_state(v)
                 return
         except Exception as e:
             print(f"[DB ORDERS REFRESH ERR] {e}")
         data = read_json_safe(ACTIVE_ORDERS_PATH, None)
         if isinstance(data, dict):
             for k, v in data.items():
-                if isinstance(v, dict):
-                    ACTIVE_ORDERS[str(k)] = _normalize_order_collection_state(v)
+                if not isinstance(v, dict):
+                    continue
+                ks = str(k)
+                cur = ACTIVE_ORDERS.get(ks)
+                if isinstance(cur, dict) and int(cur.get("_rev") or 0) > int(v.get("_rev") or 0):
+                    continue
+                ACTIVE_ORDERS[ks] = _normalize_order_collection_state(v)
 
 
 def load_persistent_active_orders():
@@ -110,33 +135,40 @@ def load_persistent_active_orders():
 
 
 def get_active_order(order_id: str):
-    """
-    Находит заказ в памяти, а при промахе (или для получения актуального состояния из SQLite)
-    подгружает его из SQLite (mishka.db) или active_orders.json.
-    """
+    """Потокобезопасный поиск заказа без отката ревизии RAM более старой записью SQLite."""
     oid = str(order_id or "").strip().lstrip("#").strip()
     if not oid:
         return None, oid
 
     with _ORDERS_MEM_LOCK:
-        # 1. Сначала пробуем актуальную запись из SQLite (чтобы все воркеры и устройства видели последние галочки)
+        ram_key = None
+        if oid in ACTIVE_ORDERS:
+            ram_key = oid
+        else:
+            oid_low = oid.lower()
+            for k in ACTIVE_ORDERS:
+                if str(k).lower() == oid_low:
+                    ram_key = str(k)
+                    break
+
+        ram_ord = ACTIVE_ORDERS.get(ram_key) if ram_key else None
+        ram_rev = int(ram_ord.get("_rev") or 0) if isinstance(ram_ord, dict) else -1
+
         try:
             db_ord, real_oid = db_load_single_order(oid)
             if isinstance(db_ord, dict):
+                db_rev = int(db_ord.get("_rev") or 0)
+                if ram_ord is not None and ram_rev >= db_rev:
+                    return _normalize_order_collection_state(ram_ord), ram_key
                 ACTIVE_ORDERS[real_oid] = _normalize_order_collection_state(db_ord)
                 return ACTIVE_ORDERS[real_oid], real_oid
         except Exception as e:
             print(f"[GET_ACTIVE_ORDER SQLITE ERR] {e}")
 
-        # 2. Поиск в RAM (если заказ только что создан и ещё не попал в SQLite)
-        if oid in ACTIVE_ORDERS:
-            return _normalize_order_collection_state(ACTIVE_ORDERS[oid]), oid
-        oid_low = oid.lower()
-        for k, v in ACTIVE_ORDERS.items():
-            if str(k).lower() == oid_low:
-                return _normalize_order_collection_state(v), str(k)
+        if ram_ord is not None:
+            return _normalize_order_collection_state(ram_ord), ram_key
 
-        # 3. Резервный поиск в локальном JSON-файле
+        oid_low = oid.lower()
         try:
             disk_data = read_json_safe(ACTIVE_ORDERS_PATH, None)
             if isinstance(disk_data, dict):
@@ -152,6 +184,30 @@ def get_active_order(order_id: str):
             print(f"[GET_ACTIVE_ORDER JSON ERR] {e}")
 
     return None, oid
+
+
+def toggle_order_item_collected(order_id: str, item_idx: int, target_state=None):
+    """Атомарно переключает галочку позиции заказа под per-order lock и сразу сохраняет в SQLite."""
+    lock = get_order_lock(order_id)
+    with lock:
+        order, real_oid = get_active_order(order_id)
+        if not order:
+            return None, real_oid, False, 0
+        items = order.get("items") or []
+        if item_idx < 0 or item_idx >= len(items):
+            raise IndexError("Позиция не найдена в заказе")
+        from warehouse_items import is_non_physical_service_item
+        if is_non_physical_service_item(items[item_idx]):
+            new_val = True
+        elif target_state is None:
+            new_val = not bool(order["collected"][item_idx])
+        else:
+            new_val = bool(target_state)
+        order["collected"][item_idx] = new_val
+        ACTIVE_ORDERS[real_oid] = order
+        persist_active_orders(real_oid)
+        rev = int(order.get("_rev") or 0)
+        return order, real_oid, new_val, rev
 
 
 load_persistent_active_orders()
@@ -958,6 +1014,7 @@ def make_warehouse_keyboard(order_id: str):
                 callback_data=f"whconfirm_{order_id}",
             )
         )
+        kb.add(types.InlineKeyboardButton("📋 Карточка монтажа (Админ)", callback_data=f"mcard_{order_id}"))
         kb.row(
             types.InlineKeyboardButton("❌ Отменить", callback_data=f"cancel_{order_id}"),
         )
@@ -977,6 +1034,7 @@ def make_warehouse_keyboard(order_id: str):
         else:
             paid_label = f"✅ ОПЛАЧЕН И ВЫДАН ({method})"
         kb.add(types.InlineKeyboardButton(paid_label, callback_data="none"))
+        kb.add(types.InlineKeyboardButton("📋 Карточка монтажа (Админ)", callback_data=f"mcard_{order_id}"))
         return kb
 
     if order.get("status") == "completed":
@@ -991,6 +1049,7 @@ def make_warehouse_keyboard(order_id: str):
             pay_btn_label = "💳 ОПЛАТИТЬ И ВЫДАТЬ ТОВАР"
         kb.add(types.InlineKeyboardButton(status_label, callback_data="none"))
         kb.add(types.InlineKeyboardButton(pay_btn_label, callback_data=f"paymenu_{order_id}"))
+        kb.add(types.InlineKeyboardButton("📋 Карточка монтажа (Админ)", callback_data=f"mcard_{order_id}"))
         kb.row(
             types.InlineKeyboardButton("❌ Отменить заказ", callback_data=f"cancel_{order_id}"),
             types.InlineKeyboardButton("✏️ Изменить перечень", callback_data=f"editmenu_{order_id}")
@@ -1033,6 +1092,7 @@ def make_warehouse_keyboard(order_id: str):
         fin_label = "ЗАКАЗ ПОЛНОСТЬЮ ГОТОВ" if is_combined else "ЗАКАЗ ПОЛНОСТЬЮ СОБРАН"
         kb.add(types.InlineKeyboardButton(f"{finish_icon} {fin_label}", callback_data=f"fin_{order_id}"))
 
+    kb.add(types.InlineKeyboardButton("📋 Карточка монтажа (Админ)", callback_data=f"mcard_{order_id}"))
     kb.row(
         types.InlineKeyboardButton("❌ Отменить", callback_data=f"cancel_{order_id}"),
         types.InlineKeyboardButton("✏️ Редактировать", callback_data=f"editmenu_{order_id}")
