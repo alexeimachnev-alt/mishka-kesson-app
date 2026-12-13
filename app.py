@@ -22,6 +22,18 @@ app = Flask(__name__, template_folder="templates", static_folder="static", stati
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 86400
 register_all_blueprints(app)
 
+
+@app.after_request
+def _add_mobile_cors_headers(resp):
+    if request.path.startswith("/api/"):
+        resp.headers.setdefault("Access-Control-Allow-Origin", "*")
+        resp.headers.setdefault("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        resp.headers.setdefault(
+            "Access-Control-Allow-Headers",
+            "Authorization, Content-Type, Idempotency-Key, X-Telegram-Init-Data",
+        )
+    return resp
+
 if TELEGRAM_ACTIVE and BOT_TOKEN:
     @app.route(f"/webhook/{BOT_TOKEN}", methods=["POST"])
     def telegram_webhook():

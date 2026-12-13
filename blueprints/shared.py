@@ -179,14 +179,33 @@ def resolve_authenticated_actor(req_data: dict = None) -> dict | None:
         tg_user = verify_telegram_init_data(init_data)
         if tg_user:
             tg_uid = str(tg_user.get("id") or "").strip()
-            for rec in list(IOS_USERS_DB.values()) + list(live_builtin.values()):
+            tg_first = str(tg_user.get("first_name") or "").strip()
+            tg_last = str(tg_user.get("last_name") or "").strip()
+            tg_full = f"{tg_first} {tg_last}".strip()
+
+            # 1. Приоритет №1: Telegram ID из переменных окружения Render (ADMIN_CHAT_ID / WAREHOUSE_TG_IDS / FOREMAN_TG_IDS)
+            from staff_env_roles import resolve_env_role_for_tg_id
+            env_actor = resolve_env_role_for_tg_id(tg_uid)
+            if env_actor:
+                if tg_full and env_actor["role"] != ROLE_ADMIN and env_actor["name"].startswith(("Склад ", "Бригадир ")):
+                    env_actor["name"] = f"{env_actor['name']} ({tg_full})"
+                return env_actor
+
+            # 2. Приоритет №2: встроенные сотрудники и БД пользователей
+            for rec in list(live_builtin.values()) + list(IOS_USERS_DB.values()):
                 if str(rec.get("id") or "").strip() == tg_uid and not rec.get("blocked"):
                     out = dict(rec)
                     out["role"] = normalize_role(out.get("role"))
                     return out
-            if tg_uid.isdigit() and int(tg_uid) == OWNER_ADMIN_ID:
-                return {"id": tg_uid, "email": "alexeimachnev@icloud.com", "name": "Алексей (Владелец)", "role": ROLE_ADMIN}
-            return {"id": tg_uid, "email": "", "name": str(tg_user.get("first_name") or "Партнёр"), "role": ROLE_PARTNER, "approval_status": "approved"}
+
+            # 3. Обычный пользователь Telegram -> B2B-партнёр
+            return {
+                "id": tg_uid,
+                "email": "",
+                "name": tg_full or "Партнёр",
+                "role": ROLE_PARTNER,
+                "approval_status": "approved",
+            }
     return None
 
 

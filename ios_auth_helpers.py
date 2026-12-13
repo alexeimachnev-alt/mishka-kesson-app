@@ -28,7 +28,7 @@ from db_layer import (
 
 OTP_TTL_SECONDS = int(os.getenv("EMAIL_OTP_TTL", "600"))
 SESSION_TTL_SECONDS = int(os.getenv("AUTH_SESSION_TTL", str(30 * 86400)))
-TELEGRAM_INITDATA_MAX_AGE = int(os.getenv("TELEGRAM_INITDATA_MAX_AGE", "86400"))
+TELEGRAM_INITDATA_MAX_AGE = int(os.getenv("TELEGRAM_INITDATA_MAX_AGE", str(7 * 86400)))
 
 ROLE_ADMIN = "admin"
 ROLE_WAREHOUSE = "warehouse"
@@ -216,6 +216,7 @@ def user_payload_from_record(record: dict) -> dict:
     discount = get_user_modifier(uid, email=email, phone=str(record.get("phone") or ""))
     token = record.get("token") or issue_session_token(uid, email=email, role=role)
     approval = get_partner_approval_status(record)
+    can_create_client_order = (role == ROLE_ADMIN) or (role == ROLE_PARTNER and approval == "approved")
     return {
         "id": uid,
         "email": email,
@@ -227,6 +228,11 @@ def user_payload_from_record(record: dict) -> dict:
         "isApproved": approval == "approved",
         "token": token,
         "personalDiscount": discount,
+        "canCreateClientOrder": can_create_client_order,
+        "canManageOrders": role in (ROLE_ADMIN, ROLE_WAREHOUSE),
+        "canManageFinances": role == ROLE_ADMIN,
+        "canViewMountingCards": role in (ROLE_ADMIN, ROLE_FOREMAN),
+        "canManageAdmin": role == ROLE_ADMIN,
     }
 
 

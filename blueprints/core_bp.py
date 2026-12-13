@@ -13,7 +13,7 @@ core_bp = Blueprint("core_bp", __name__)
 def _compute_asset_version() -> str:
     root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     h = hashlib.sha1()
-    for rel in ("static/css/app.css", "static/js/app_bundle.js", "templates/app.html"):
+    for rel in ("static/css/app.css", "static/js/app_bundle.js", "templates/app.html", "templates/staff.html"):
         p = os.path.join(root_dir, rel)
         if os.path.isfile(p):
             with open(p, "rb") as f:
@@ -80,3 +80,96 @@ def serve_webapp():
     resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
     resp.headers["Pragma"] = "no-cache"
     return resp
+
+
+@core_bp.route("/staff")
+@core_bp.route("/staff.html")
+def serve_staff_cabinet():
+    resp = make_response(render_template(
+        "staff.html",
+        asset_version=ASSET_VERSION,
+        bundle_spec_revision=WAREHOUSE_BASELINE_REVISION,
+    ))
+    resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
+
+
+@core_bp.route("/manifest.json")
+def serve_pwa_manifest():
+    from flask import send_from_directory
+    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    resp = make_response(send_from_directory(os.path.join(root_dir, "static"), "manifest.json"))
+    resp.headers["Content-Type"] = "application/manifest+json; charset=utf-8"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@core_bp.route("/sw.js")
+def serve_pwa_sw():
+    from flask import send_from_directory
+    root_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    resp = make_response(send_from_directory(os.path.join(root_dir, "static"), "sw.js"))
+    resp.headers["Content-Type"] = "application/javascript; charset=utf-8"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+@core_bp.route("/api/v2/bootstrap", methods=["GET"])
+@core_bp.route("/api/mobile/bootstrap", methods=["GET"])
+@core_bp.route("/api/android/bootstrap", methods=["GET"])
+def api_v2_mobile_bootstrap():
+    """Единая точка старта для Android (Kotlin) / iOS / PWA: профиль, права, версии и фичи."""
+    from blueprints.shared import resolve_authenticated_actor, TELEGRAM_ACTIVE
+    from ios_auth_helpers import user_payload_from_record
+    from admin_config import CATALOG_VERSION
+    try:
+        from ios_push import apns_configured, fcm_configured
+        push_info = {"apns": apns_configured(), "fcm": fcm_configured()}
+    except Exception:
+        push_info = {"apns": False, "fcm": False}
+
+    actor = resolve_authenticated_actor()
+    actor_dto = None
+    if actor and not actor.get("blocked"):
+        actor_dto = user_payload_from_record(actor)
+        actor_dto.pop("token", None)
+
+    return jsonify({
+        "status": "ok",
+        "api_version": 5,
+        "asset_version": ASSET_VERSION,
+        "bundle_spec_revision": WAREHOUSE_BASELINE_REVISION,
+        "catalog_version": CATALOG_VERSION,
+        "telegram_active": TELEGRAM_ACTIVE,
+        "push": push_info,
+        "actor": actor_dto,
+        "features": {
+            "roles": ["admin", "warehouse", "foreman", "partner"],
+            "admin_can_order_as_client": True,
+            "mounting_card_excel": True,
+            "mounting_card_pdf": True,
+            "photo_report_stages": 5,
+            "cash_report_flow": True,
+            "idempotency_key": True,
+            "brevo_email_otp_digits": 6,
+            "theme": "apple_tesla_dark",
+        },
+        "endpoints": {
+            "auth_me": "/api/auth/me",
+            "auth_login": "/api/auth/login",
+            "auth_send_otp": "/api/auth/send_email_code",
+            "auth_verify_otp": "/api/auth/verify_email_code",
+            "orders": "/api/android/orders",
+            "create_order": "/api/android/create_order",
+            "mounting_card": "/api/v2/orders/{order_id}/mounting_card",
+            "mounting_card_xlsx": "/api/v2/orders/{order_id}/mounting_card.xlsx",
+            "mounting_card_pdf": "/api/v2/orders/{order_id}/mounting_card.pdf",
+            "mounting_card_download_link": "/api/v2/orders/{order_id}/mounting_card/download_link",
+            "assign_foreman": "/api/v2/orders/{order_id}/assign_foreman",
+            "order_photos": "/api/v2/orders/{order_id}/photos",
+            "cash_report": "/api/v2/orders/{order_id}/cash_report",
+            "media_upload": "/api/v2/media/upload",
+            "register_device": "/api/android/register_device",
+        },
+    }), 200

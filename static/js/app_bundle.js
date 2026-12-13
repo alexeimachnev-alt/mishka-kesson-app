@@ -85,12 +85,14 @@ let currentOrderMode = 'materials';
     }
 
     function toggleLogisticsFields() {
-      const isDelivery = document.getElementById('logisticsType').value === 'delivery';
+      const logSel = document.getElementById('logisticsType');
+      const isDelivery = logSel ? (logSel.value === 'delivery') : false;
       const pickupBox = document.getElementById('pickupBox');
       const deliveryBox = document.getElementById('deliveryBox');
       const matWrap = document.getElementById('materialsLogisticsWrapper');
       const custPhoneBox = document.getElementById('customerPhoneBox');
       const needsWorksAddress = includeWorks || currentOrderMode === 'works' || currentOrderMode === 'combined';
+
       if (custPhoneBox) {
         custPhoneBox.style.display = (currentOrderMode === 'works' || currentOrderMode === 'combined') ? 'block' : 'none';
       }
@@ -100,10 +102,9 @@ let currentOrderMode = 'materials';
         if (pickupBox) pickupBox.style.display = isDelivery ? 'none' : 'block';
         if (deliveryBox) deliveryBox.style.display = 'block';
         const hint = document.getElementById('worksDistanceHint');
-      const custPhoneBox = document.getElementById('customerPhoneBox');
-      if (custPhoneBox) custPhoneBox.style.display = (mode === 'works' || mode === 'combined') ? 'block' : 'none';
         if (hint) hint.style.display = 'block';
         setTimeout(() => initOrRefreshDeliveryMap(), 120);
+        setTimeout(() => { if (deliveryMap) deliveryMap.invalidateSize(); }, 350);
         refreshAllTotalsWithDelivery();
         return;
       }
@@ -111,14 +112,17 @@ let currentOrderMode = 'materials';
         if (matWrap) matWrap.style.display = 'none';
         if (deliveryBox) deliveryBox.style.display = 'block';
         setTimeout(() => initOrRefreshDeliveryMap(), 120);
+        setTimeout(() => { if (deliveryMap) deliveryMap.invalidateSize(); }, 350);
         refreshAllTotalsWithDelivery();
         return;
       }
+      if (matWrap) matWrap.style.display = 'block';
       if (pickupBox) pickupBox.style.display = isDelivery ? 'none' : 'block';
       const showDel = (isDelivery || needsWorksAddress);
       if (deliveryBox) deliveryBox.style.display = showDel ? 'block' : 'none';
       if (showDel) {
         setTimeout(() => initOrRefreshDeliveryMap(), 120);
+        setTimeout(() => { if (deliveryMap) deliveryMap.invalidateSize(); }, 350);
       }
       refreshAllTotalsWithDelivery();
     }
@@ -412,6 +416,7 @@ let currentOrderMode = 'materials';
         : {};
       const srvKeys = Object.keys(srv);
       const merged = {};
+      // Если с сервера пришёл непустой каталог — берём его, но гарантируем наличие и ЧП-баков (8/24л), и ГА-баков (>24л)
       const hasSrvVfd = srvKeys.some(k => VFD_TANK_KEYS.has(k));
       const hasSrvGa = srvKeys.some(k => !VFD_TANK_KEYS.has(k) && !LEGACY_DUPLICATE_TANK_KEYS.has(k));
       if (!srvKeys.length) {
@@ -452,10 +457,12 @@ let currentOrderMode = 'materials';
       const allKeys = Object.keys(catalog);
       let allowed = allKeys;
       if (equip === 'kesson_vfd') {
+        // Кессон с частотным преобразователем: только 8л и 24л
         allowed = allKeys.filter(k => VFD_TANK_KEYS.has(k));
         if (!allowed.length) allowed = ['tank_8bw', 'tank_24'];
         if (!VFD_TANK_KEYS.has(prevVal) || !allowed.includes(prevVal)) prevVal = allowed.includes('tank_8bw') ? 'tank_8bw' : allowed[0];
       } else {
+        // Кессон с гидробаком (и адаптер): все большие баки БЕЗ 8л и 24л
         allowed = allKeys.filter(k => !VFD_TANK_KEYS.has(k));
         if (!allowed.length) allowed = Object.keys(DEFAULT_TANK_CATALOG).filter(k => !VFD_TANK_KEYS.has(k));
         if (VFD_TANK_KEYS.has(prevVal) || !allowed.includes(prevVal)) {
@@ -477,6 +484,7 @@ let currentOrderMode = 'materials';
 
     function onEquipTypeChanged() {
       const equip_type = document.getElementById('equip_type')?.value || 'kesson_vfd';
+      syncTeslaEquipCards(equip_type);
       rebuildTankSelectForEquipType(equip_type);
       calcWell();
     }
@@ -524,17 +532,6 @@ let currentOrderMode = 'materials';
         hcInput.value = housesCount * 3;
       }
       calcWell();
-    }
-
-    /** Parses price snippets from option labels: "1 908,00 ₽", "8 749 ₽", etc. */
-    function parseRublesFromUiText(raw) {
-      if (raw == null || raw === '') return 0;
-      let s = String(raw).trim().replace(/\u00a0/g, ' ');
-      s = s.replace(/\s/g, '');
-      s = s.replace(',', '.');
-      s = s.replace(/[^\d.]/g, '');
-      const n = parseFloat(s);
-      return Number.isFinite(n) ? n : 0;
     }
 
     function calcWell(forceReset = false) {
@@ -837,6 +834,7 @@ let currentOrderMode = 'materials';
       }
       ensureMandatoryHeatCableKit();
       recalcAndRender();
+      tgHapticImpact('light');
     }
 
     function setItemQtyManual(idx, val) {
@@ -962,7 +960,7 @@ let currentOrderMode = 'materials';
       if (!extraCatalogMasterOptions.length) syncExtraCatalogMasterFromSelect();
 
       const rawQ = input ? input.value.trim() : '';
-      if (clearBtn) clearBtn.style.display = rawQ ? 'block' : 'none';
+      if (clearBtn) clearBtn.style.display = rawQ ? 'inline-flex' : 'none';
 
       const normQ = normalizeExtraSearchText(rawQ);
       const tokens = normQ ? normQ.split(/\s+/).filter(Boolean) : [];
@@ -1227,36 +1225,30 @@ let currentOrderMode = 'materials';
           <div class="spec-header">
             <div class="spec-name">
               ${idx+1}. ${displayName}
-              <div class="spec-unit-price">${it.price.toFixed(2)} ₽ / ${displayUnit}</div>
+              <div class="spec-unit-price tabular">${it.price.toLocaleString('ru-RU', {minimumFractionDigits: 2})} ₽ / ${displayUnit}</div>
             </div>
-            <button class="del-btn" title="Убрать" onclick="removeItem(${idx})">✖</button>
+            <button class="del-btn" type="button" title="Убрать" onclick="removeItem(${idx})">✕</button>
           </div>
           <div class="spec-controls-row">
-            <div class="qty-ctrl">
-              <button class="qty-btn" type="button" onclick="modifyItemQty(${idx}, -1)">−</button>
-              <input class="qty-input" type="number" min="0" step="any" value="${qtyFormatted}" oninput="setItemQtyManual(${idx}, this.value)">
-              <button class="qty-btn" type="button" onclick="modifyItemQty(${idx}, 1)">+</button>
-              <span style="font-size:0.82rem; color:var(--hint); margin-left:4px;">${displayUnit}</span>
+            <div style="display:flex; align-items:center;">
+              <div class="qty-ctrl">
+                <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyItemQty(${idx}, -1)">−</button>
+                <input class="qty-input tabular" type="number" min="0" step="any" value="${qtyFormatted}" oninput="setItemQtyManual(${idx}, this.value)">
+                <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyItemQty(${idx}, 1)">+</button>
+              </div>
+              <span class="spec-unit-tag">${displayUnit}</span>
             </div>
-            <div class="spec-subtotal">${itemSum.toFixed(2)} ₽</div>
+            <div class="spec-subtotal tabular">${itemSum.toLocaleString('ru-RU', {minimumFractionDigits: 2})} ₽</div>
           </div>
         </div>`;
       });
       html += '</div>';
 
       document.getElementById('spec-list').innerHTML = html;
-      const matDel = (currentOrderMode === 'materials') ? getActiveDeliveryPrice() : 0;
-      document.getElementById('kesson-total').innerText = (currentTotal + matDel).toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
-      const matNote = document.getElementById('materialsDeliveryNote');
-      if (matNote) {
-        if (matDel > 0 && deliveryQuote) {
-          matNote.style.display = 'block';
-          matNote.innerText = `Включая доставку по дорогам (${deliveryQuote.distance_km_billed} км): +${matDel.toLocaleString('ru-RU')} ₽`;
-        } else {
-          matNote.style.display = 'none';
-        }
+      document.getElementById('kesson-total').innerText = currentTotal.toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
+      if (typeof refreshAllTotalsWithDelivery === 'function') {
+        refreshAllTotalsWithDelivery();
       }
-      updateGrandTotal();
     }
 
     async function sendOrder() {
@@ -1287,7 +1279,7 @@ let currentOrderMode = 'materials';
         const wantWorks = includeWorks && currentOrderMode !== 'materials';
 
         if (!wantGoods && !wantWorks) {
-          alert('Выберите раздел заказа: товары, работы или объединённый заказ.');
+          alert('Выберите раздел заказа: материалы, работы или материалы и работы.');
           return;
         }
 
@@ -1297,11 +1289,15 @@ let currentOrderMode = 'materials';
           alert('Добавьте позиции в смету: выберите оборудование/товары и/или монтажные работы.');
           return;
         }
+        if (currentOrderMode === 'works' && !worksOk) {
+          alert('Пожалуйста, выберите хотя бы одну услугу из списка работ!');
+          return;
+        }
 
         if (wantWorks) {
           const addr = document.getElementById('deliveryAddress').value.trim();
           if (!addr) {
-            alert('Укажите адрес объекта для выезда бригады / доставки.');
+            alert('Пожалуйста, укажите адрес объекта или поставьте точку на карте!');
             document.getElementById('deliveryAddress').focus();
             return;
           }
@@ -1309,7 +1305,7 @@ let currentOrderMode = 'materials';
           const worksPart = `Объект: ${addr} | Время: ${dTime}`;
           worksItemsPayload = buildWorksItemsForPayload();
           if (wantGoods && goodsOk) {
-            deliveryType = 'Комплексный заказ: оборудование + выезд бригады';
+            deliveryType = 'Комплексный заказ: материалы + монтаж и работы';
             deliveryDetails = worksPart;
           } else {
             deliveryType = 'Выезд монтажной бригады на объект';
@@ -1338,10 +1334,10 @@ let currentOrderMode = 'materials';
           } else if (logisticsType === 'delivery') {
             const addr = document.getElementById('deliveryAddress').value.trim();
             const dTime = document.getElementById('deliveryTime').value.trim() || 'В течение дня';
-            deliveryDetails += ` | Доставка оборудования: ${addr} (${dTime})`;
+            deliveryDetails += ` | Доставка материалов: ${addr} (${dTime})`;
           } else {
             const pTime = document.getElementById('pickupDateTime').value.trim() || 'Самовывоз со склада';
-            deliveryDetails += ` | Оборудование: самовывоз (${pTime})`;
+            deliveryDetails += ` | Материалы: самовывоз (${pTime})`;
           }
         }
 
@@ -1375,7 +1371,7 @@ let currentOrderMode = 'materials';
           }
         }
         if (chargeDelivery && !deliveryQuote) {
-          alert('Пожалуйста, поставьте точку на карте или найдите адрес, чтобы рассчитать доставку по дорогам (3 000 ₽ + 55 ₽/км).');
+          alert('Пожалуйста, поставьте точку на карте или нажмите «Найти» по адресу, чтобы рассчитать доставку по дорогам.');
           return;
         }
         const activeDelPrice = chargeDelivery ? getActiveDeliveryPrice() : 0;
@@ -1409,8 +1405,6 @@ let currentOrderMode = 'materials';
           user_id: tgUserId,
           init_data: (tgApp && tgApp.initData) ? tgApp.initData : '',
           worker_tag: tgUserTag,
-          promo_code: (document.getElementById('orderPromoCodeInput')?.value || '').trim().toUpperCase(),
-          use_wallet_rub: parseFloat(document.getElementById('useWalletBonusInput')?.value || '0') || 0,
           equip_type: equipEl ? equipEl.value : 'kesson_vfd',
           chosen_kesson: kessonEl ? kessonEl.value : 'kesson_m1',
           price_tier: document.getElementById('kesson_price_tier')?.value || 'dealer',
@@ -1440,31 +1434,31 @@ let currentOrderMode = 'materials';
           body: JSON.stringify(payload)
         });
         const resp = await res.json();
-        
+
         if (resp.status === 'ok') {
           document.getElementById('containerMaterials').style.display = 'none';
           document.getElementById('containerWorks').style.display = 'none';
-          
+          const combCard = document.getElementById('combinedTotalCard');
+          if (combCard) combCard.style.display = 'none';
+
+          setSheetBackdrop(true);
+          setFloatingDockVisible(false);
           const receipt = document.getElementById('receipt-modal');
           receipt.style.display = 'block';
           document.getElementById('receipt-id').innerText = 'Заказ #' + resp.order_id;
-          const qrBox = document.getElementById('receiptQrBox');
-          const qrImg = document.getElementById('receiptQrImg');
-          if (qrBox && qrImg && resp.order_id) {
-            qrImg.src = `/api/orders/${encodeURIComponent(resp.order_id)}/qr.svg`;
-            qrBox.style.display = 'block';
-          }
-          document.getElementById('receipt-total').innerText = (resp.total || totalAmount).toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
+          document.getElementById('receipt-total').innerText = (resp.total || finalTotalAmount).toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
 
           let detHtml = `<p><b>👤 Контактное лицо:</b> ${name}</p><p><b>🆔 Telegram ID:</b> <code>${tgUserId || 'Не определен'}</code></p><p><b>📞 Телефон для связи:</b> ${phone}</p>`;
-          if (wantWorks && customerPhone) detHtml += `<p><b>📱 Телефон заказчика (на объекте):</b> ${customerPhone}</p>`;
+          if (wantWorks && customerPhone) {
+            detHtml += `<p><b>📱 Телефон заказчика (на объекте):</b> ${customerPhone}</p>`;
+          }
           if (company) detHtml += `<p><b>Компания:</b> ${company}</p>`;
           detHtml += `<p><b>Тип заказа:</b> ${deliveryType}</p>`;
           if (deliveryDetails && deliveryDetails !== '-') {
             detHtml += `<p><b>Детали логистики:</b> ${deliveryDetails}</p>`;
           }
           detHtml += '<div style="margin-top:10px; max-height:240px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; padding:6px;">';
-          
+
           const curLang = lang;
           const unitMap = {
             'м': { ru: 'м', tj: 'м', uz: 'm', hy: 'մ', ky: 'м' },
@@ -1475,7 +1469,7 @@ let currentOrderMode = 'materials';
             'точка': { ru: 'точка', tj: 'нуқта', uz: 'nuqta', hy: 'կետ', ky: 'чекит' },
             'компл.': { ru: 'компл.', tj: 'маҷм.', uz: "to'plam", hy: 'հավաք.', ky: 'компл.' }
           };
-          
+
           (resp.items || itemsToOrder).forEach((x, i) => {
             let rName = x.name;
             if (x.item_key && typeof ITEM_NAMES !== 'undefined' && ITEM_NAMES[x.item_key] && ITEM_NAMES[x.item_key][curLang]) {
@@ -1487,7 +1481,6 @@ let currentOrderMode = 'materials';
           detHtml += '</div>';
           document.getElementById('receipt-details').innerHTML = detHtml;
 
-          // Сохраняем профиль и сам заказ локально, чтобы история работала мгновенно и офлайн
           try {
             localStorage.setItem('mishka_saved_contact', JSON.stringify({ name: name, company: company, phone: phone }));
           } catch (e) {}
@@ -1500,6 +1493,7 @@ let currentOrderMode = 'materials';
             has_goods: wantGoods && goodsOk,
             has_works: wantWorks && worksOk,
             is_combined: wantGoods && goodsOk && wantWorks && worksOk,
+            customer_phone: wantWorks ? customerPhone : '',
             delivery_type: deliveryType,
             delivery_info: deliveryDetails,
             items: resp.items || itemsToOrder
@@ -1529,7 +1523,7 @@ let currentOrderMode = 'materials';
       }
     }
 
-    async function openOrderHistory(fromFilterBtn = false) {
+    async function openOrderHistory() {
       document.getElementById('receipt-modal').style.display = 'none';
       document.getElementById('containerMaterials').style.display = 'none';
       document.getElementById('containerWorks').style.display = 'none';
@@ -1537,6 +1531,8 @@ let currentOrderMode = 'materials';
       document.querySelector('.highlight-card:not(#cardLogistics)').style.display = 'none';
       document.getElementById('btnSubmit').style.display = 'none';
 
+      setSheetBackdrop(true);
+      setFloatingDockVisible(false);
       const historyModal = document.getElementById('history-modal');
       historyModal.style.display = 'block';
 
@@ -1544,81 +1540,34 @@ let currentOrderMode = 'materials';
       listContainer.innerHTML = '<p style="text-align:center; color:#94a3b8; font-size:13px;">⏳ Загрузка ваших заказов...</p>';
 
       const curLang = document.getElementById('langSelect').value || 'ru';
-      let serverOrders = [];
-      let localOrders = [];
-      try {
-        localOrders = JSON.parse(localStorage.getItem('mishka_orders_history') || '[]');
-      } catch (e) {
-        localOrders = [];
-      }
+      let orders = [];
 
       const tgApp = window.Telegram ? window.Telegram.WebApp : null;
-      const uid = getCurrentTelegramUserId() || 0;
-      const initDataStr = (tgApp && tgApp.initData) ? tgApp.initData : '';
-
-      const filterInput = document.getElementById('historyPhoneFilterInput');
-      const phoneEl = document.getElementById('contactPhone');
-      let savedPhone = '';
-      try {
-        const sc = JSON.parse(localStorage.getItem('mishka_saved_contact') || '{}');
-        savedPhone = sc.phone || '';
-      } catch (e) {}
-
-      let phone = '';
-      if (fromFilterBtn && filterInput) {
-        phone = filterInput.value.trim();
-      } else {
-        phone = (filterInput && filterInput.value.trim()) || (phoneEl && phoneEl.value.trim()) || savedPhone;
-        if (filterInput && phone && !filterInput.value) filterInput.value = phone;
+      let uid = 0;
+      if (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user) {
+          uid = tgApp.initDataUnsafe.user.id || 0;
       }
-
-      const linkedEmails = (window.USER_LINKED_IDENTITIES && window.USER_LINKED_IDENTITIES.emails) || [];
-      const email = linkedEmails[0] || '';
-
+      
+      const phoneEl = document.getElementById('contactPhone');
+      const phone = phoneEl ? phoneEl.value.trim() : '';
       try {
-        const qs = new URLSearchParams({
-          user_id: String(uid),
-          phone: phone,
-          email: email,
-          init_data: initDataStr
-        });
-        const res = await fetch(`/api/user_orders?${qs.toString()}`);
+        const res = await fetch(`/api/user_orders?user_id=${uid}&phone=${encodeURIComponent(phone)}`);
         if (res.ok) {
           const srvData = await res.json();
-          if (srvData.resolved_user_id) {
-            try { localStorage.setItem('mishka_last_tg_uid', String(srvData.resolved_user_id)); } catch (e) {}
-          }
-          if (Array.isArray(srvData.orders)) {
-            serverOrders = srvData.orders;
+          if (srvData.orders && srvData.orders.length > 0) {
+            orders = srvData.orders;
           }
         }
-      } catch (err) {
+      } catch(err) {
         console.log('Сервер заказов недоступен, читаем из памяти устройства...');
       }
 
-      // Объединяем серверные заказы (актуальные статусы) и локально сохранённые заказы без дублей
-      const seenIds = new Set();
-      let orders = [];
-      serverOrders.forEach(o => {
-        const idStr = String(o.order_id);
-        if (!seenIds.has(idStr)) {
-          seenIds.add(idStr);
-          orders.push(o);
-        }
-      });
-      if (!fromFilterBtn) {
-        localOrders.forEach(o => {
-          const idStr = String(o.order_id);
-          if (!seenIds.has(idStr)) {
-            seenIds.add(idStr);
-            orders.push(o);
-          }
-        });
-      }
-      if (serverOrders.length > 0) {
+      if (orders.length === 0) {
         try {
-          localStorage.setItem('mishka_orders_history', JSON.stringify(orders.slice(0, 50)));
-        } catch (e) {}
+          orders = JSON.parse(localStorage.getItem('mishka_orders_history') || '[]');
+        } catch(e) {
+          orders = [];
+        }
       }
 
       if (orders.length === 0) {
@@ -1628,11 +1577,8 @@ let currentOrderMode = 'materials';
 
       let html = '';
       orders.forEach((ord, idx) => {
-        const isCombined = ord.is_combined || (ord.has_goods && ord.has_works);
-        const isWorksOnly = (ord.is_works || ord.mode === 'works') && !ord.has_goods;
-        const typeLabel = isCombined
-          ? '📦+🛠 Товары и работы'
-          : (isWorksOnly ? '🔨 Монтажные работы' : '📦 Оборудование и материалы');
+        const isWorks = ord.is_works || (ord.mode === 'works');
+        const typeLabel = isWorks ? '🔨 Монтажные работы' : '📦 Оборудование и материалы';
         const totalFormatted = (ord.total || 0).toLocaleString('ru-RU', {minimumFractionDigits: 2});
 
         let statusText = 'В сборке';
@@ -1646,11 +1592,11 @@ let currentOrderMode = 'materials';
           statusText = 'Оплачен';
           statusBg = '#16a34a'; 
         } else if (st === 'completed') {
-          statusText = isCombined ? 'Готов' : (isWorksOnly ? 'Согласован' : 'Собран');
+          statusText = isWorks ? 'Согласован' : 'Собран';
           statusBg = '#22c55e'; 
         } else {
-          statusText = isWorksOnly ? 'На согласовании' : 'В сборке';
-          statusBg = isWorksOnly ? '#d97706' : '#2563eb'; 
+          statusText = isWorks ? 'На согласовании' : 'В сборке';
+          statusBg = isWorks ? '#d97706' : '#2563eb'; 
         }
 
         html += `
@@ -1665,26 +1611,19 @@ let currentOrderMode = 'materials';
           <div style="font-size:12px; color:#94a3b8; margin-bottom:6px;">
             <b>Адрес/Получение:</b> ${ord.delivery_type || ''} (${ord.delivery_info || '-'})
           </div>
-          <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; font-weight:700; gap:8px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; font-weight:700;">
             <span style="color:#4ade80;">Сумма: ${totalFormatted} ₽</span>
-            <div style="display:flex; gap:5px;">
-              <button type="button" onclick="toggleHistoryOrderQr('${ord.order_id}')" style="background:#0f766e; border:1px solid #14b8a6; color:#99f6e4; border-radius:7px; padding:5px 9px; font-size:0.75rem; font-weight:700; cursor:pointer;">📲 QR</button>
-              <button type="button" onclick="repeatOrderFromHistory(${idx})" style="background:#1e3a8a; border:1px solid #3b82f6; color:#93c5fd; border-radius:7px; padding:5px 10px; font-size:0.75rem; font-weight:700; cursor:pointer;">🔄 Повторить</button>
-            </div>
-          </div>
-          <div id="hist_qr_${ord.order_id}" style="display:none; text-align:center; background:#fff; border-radius:8px; padding:8px; margin-top:8px;">
-            <img src="/api/orders/${encodeURIComponent(ord.order_id)}/qr.svg" alt="QR" style="width:140px; height:140px; display:block; margin:0 auto;">
-            <div style="color:#0f172a; font-size:0.7rem; font-weight:700; margin-top:4px;">Заказ #${ord.order_id} — для выдачи на складе</div>
           </div>
         </div>`;
       });
 
-      window._LAST_LOADED_ORDERS = orders;
       listContainer.innerHTML = html;
     }
 
     function closeOrderHistory() {
       document.getElementById('history-modal').style.display = 'none';
+      setSheetBackdrop(false);
+      setFloatingDockVisible(true);
       document.getElementById('cardLogistics').style.display = 'block';
       document.querySelector('.highlight-card:not(#cardLogistics)').style.display = 'block';
       document.getElementById('btnSubmit').style.display = 'block';
@@ -1693,6 +1632,8 @@ let currentOrderMode = 'materials';
 
     function resetOrder() {
       document.getElementById('receipt-modal').style.display = 'none';
+      setSheetBackdrop(false);
+      setFloatingDockVisible(true);
       document.getElementById('cardLogistics').style.display = 'block';
       document.querySelector('.highlight-card:not(#cardLogistics)').style.display = 'block';
       document.getElementById('btnSubmit').style.display = 'block';
@@ -1711,6 +1652,8 @@ let currentOrderMode = 'materials';
       if (btnMat) btnMat.classList.toggle('active', mode === 'materials');
       if (btnWorks) btnWorks.classList.toggle('active', mode === 'works');
       if (btnCombined) btnCombined.classList.toggle('active', mode === 'combined');
+      updateSegmentedThumb(mode);
+      tgHapticSelection();
 
       const receiptModal = document.getElementById('receipt-modal');
       const historyModal = document.getElementById('history-modal');
@@ -1724,13 +1667,18 @@ let currentOrderMode = 'materials';
       const lDelv = document.getElementById('lblDeliveryAddress');
       const lTime = document.getElementById('lblDeliveryTime');
       const hint = document.getElementById('worksDistanceHint');
+      const custPhoneBox = document.getElementById('customerPhoneBox');
+
+      if (custPhoneBox) {
+        custPhoneBox.style.display = (mode === 'works' || mode === 'combined') ? 'block' : 'none';
+      }
 
       if (mode === 'materials') {
         if (contMat) contMat.style.display = 'block';
         if (contWorks) contWorks.style.display = 'none';
         if (matLogWrapper) matLogWrapper.style.display = 'block';
         if (tLog) tLog.innerText = '🚚 Получение заказа';
-        if (lDelv) lDelv.innerText = 'Точный адрес доставки (МО / район / дом):';
+        if (lDelv) lDelv.innerText = 'Точный адрес доставки (или укажите точку на карте):';
         if (lTime) lTime.innerText = 'Желаемое время доставки:';
         if (hint) hint.style.display = 'none';
         toggleLogisticsFields();
@@ -1739,20 +1687,20 @@ let currentOrderMode = 'materials';
         if (contMat) contMat.style.display = 'none';
         if (contWorks) contWorks.style.display = 'block';
         if (matLogWrapper) matLogWrapper.style.display = 'none';
-        if (tLog) tLog.innerText = '📍 Адрес проведения монтажных работ';
-        if (lDelv) lDelv.innerText = 'Точный адрес проведения работ (МО / район / дом):';
+        if (tLog) tLog.innerText = '📍 Адрес объекта и выезд бригады';
+        if (lDelv) lDelv.innerText = 'Точный адрес проведения работ (или поставьте точку на карте):';
         if (lTime) lTime.innerText = 'Желаемая дата и время выезда бригады:';
         if (hint) hint.style.display = 'block';
         const delBox = document.getElementById('deliveryBox');
         if (delBox) delBox.style.display = 'block';
         renderWorksList();
-        setTimeout(() => initOrRefreshDeliveryMap(), 120);
+        toggleLogisticsFields();
       } else {
         if (contMat) contMat.style.display = 'block';
         if (contWorks) contWorks.style.display = 'block';
         if (matLogWrapper) matLogWrapper.style.display = 'block';
-        if (tLog) tLog.innerText = '📦+🛠 Товары и монтажные работы';
-        if (lDelv) lDelv.innerText = 'Адрес объекта (работы и доставка при необходимости):';
+        if (tLog) tLog.innerText = '📦+🔨 Материалы и монтаж — адрес объекта / доставки';
+        if (lDelv) lDelv.innerText = 'Адрес объекта (куда везти и где работы — поставьте точку на карте):';
         if (lTime) lTime.innerText = 'Дата и время выезда бригады / доставки:';
         if (hint) hint.style.display = 'block';
         toggleLogisticsFields();
@@ -1786,16 +1734,16 @@ let currentOrderMode = 'materials';
         const isChecked = (qty > 0) ? 'checked' : '';
 
         html += `
-        <div style="padding:10px 4px; border-bottom:1px solid rgba(255,255,255,0.06); display:flex; justify-content:space-between; align-items:center; gap:8px;">
-          <input type="checkbox" style="width:20px; height:20px; margin-bottom:0;" ${isChecked} onchange="toggleWorkCheck('${w.code}', this.checked)">
-          <div style="flex:1;">
-            <div style="font-size:0.86rem; font-weight:600; color:#fff; line-height:1.3;">${displayName}</div>
-            <div style="font-size:0.78rem; color:#94a3b8; margin-top:2px;">${w.price.toLocaleString('ru-RU')} ₽ / ${w.unit}</div>
+        <div class="spec-item" style="flex-direction:row; align-items:center; gap:10px;">
+          <input type="checkbox" style="width:22px; height:22px; min-height:22px; margin:0; padding:0; accent-color:var(--accent); -webkit-appearance:auto; appearance:auto; flex-shrink:0;" ${isChecked} onchange="tgHapticSelection(); toggleWorkCheck('${w.code}', this.checked)">
+          <div style="flex:1; min-width:0;">
+            <div style="font-size:0.86rem; font-weight:500; color:var(--text); line-height:1.3; word-break:break-word;">${displayName}</div>
+            <div class="work-price-line tabular" style="font-size:0.76rem; color:var(--text-secondary); margin-top:2px;">${w.price.toLocaleString('ru-RU')} ₽ / ${w.unit}</div>
           </div>
-          <div class="qty-ctrl">
-            <button class="qty-btn" type="button" onclick="modifyWorkQty('${w.code}', -1)">−</button>
-            <input class="qty-input" type="number" min="0" value="${qty}" oninput="setWorkQtyManual('${w.code}', this.value)">
-            <button class="qty-btn" type="button" onclick="modifyWorkQty('${w.code}', 1)">+</button>
+          <div class="qty-ctrl" style="flex-shrink:0;">
+            <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyWorkQty('${w.code}', -1)">−</button>
+            <input class="qty-input tabular" type="number" min="0" value="${qty}" oninput="setWorkQtyManual('${w.code}', this.value)">
+            <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyWorkQty('${w.code}', 1)">+</button>
           </div>
         </div>`;
       });
@@ -1837,19 +1785,11 @@ let currentOrderMode = 'materials';
         const adjPrice = Math.round(w.price * factor * 100) / 100;
         sum += q * adjPrice;
       });
-      const worksDel = (currentOrderMode === 'works') ? getActiveDeliveryPrice() : 0;
       const el = document.getElementById('worksTotalSum');
-      if (el) el.innerText = (sum + worksDel).toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
-      const wNote = document.getElementById('worksDeliveryNote');
-      if (wNote) {
-        if (worksDel > 0 && deliveryQuote) {
-          wNote.style.display = 'block';
-          wNote.innerText = `Включая выезд бригады по дорогам (${deliveryQuote.distance_km_billed} км): +${worksDel.toLocaleString('ru-RU')} ₽`;
-        } else {
-          wNote.style.display = 'none';
-        }
+      if (el) el.innerText = sum.toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
+      if (typeof refreshAllTotalsWithDelivery === 'function') {
+        refreshAllTotalsWithDelivery();
       }
-      updateGrandTotal();
     }
 
     const DICT = window.DICT || {
@@ -2013,12 +1953,12 @@ let currentOrderMode = 'materials';
       if (tSel) {
         Array.from(tSel.options).forEach(opt => {
           if (!opt.value) return;
+          const attrPr = parseFloat(opt.getAttribute('data-price') || '');
           const parts = opt.text.split(' — ');
           const nm = opt.getAttribute('data-name') || parts[0] || opt.text;
-          const attrPr = parseFloat(opt.getAttribute('data-price') || '');
           const pr = Number.isFinite(attrPr) && attrPr > 0
             ? attrPr
-            : (parts[1] ? parseRublesFromUiText(parts[1]) : (DEFAULT_TANK_CATALOG[opt.value]?.price || 0));
+            : (parts[1] ? parseFloat(parts[1].replace(/,/g, '.').replace(/[^0-9.]/g, '')) : (DEFAULT_TANK_CATALOG[opt.value]?.price || 0));
           cfg.tank_catalog[opt.value] = { name: nm, price: pr };
           cfg.prices[opt.value] = pr;
         });
@@ -2044,35 +1984,13 @@ let currentOrderMode = 'materials';
       try {
         const tgApp = window.Telegram ? window.Telegram.WebApp : null;
         if (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user && tgApp.initDataUnsafe.user.id) {
-          const idNum = parseInt(tgApp.initDataUnsafe.user.id, 10);
-          if (idNum) {
-            try { localStorage.setItem('mishka_last_tg_uid', String(idNum)); } catch (e) {}
-            return idNum;
-          }
-        }
-        if (tgApp && tgApp.initData) {
-          const p = new URLSearchParams(tgApp.initData);
-          const uRaw = p.get('user');
-          if (uRaw) {
-            const uObj = JSON.parse(uRaw);
-            if (uObj && uObj.id) {
-              const idNum = parseInt(uObj.id, 10);
-              if (idNum) {
-                try { localStorage.setItem('mishka_last_tg_uid', String(idNum)); } catch (e) {}
-                return idNum;
-              }
-            }
-          }
+          return parseInt(tgApp.initDataUnsafe.user.id, 10);
         }
       } catch (e) {}
       const urlParams = new URLSearchParams(window.location.search);
       if (urlParams.get('uid')) return parseInt(urlParams.get('uid'), 10);
       const savedDebugId = sessionStorage.getItem('mishka_owner_id');
       if (savedDebugId) return parseInt(savedDebugId, 10);
-      try {
-        const cachedUid = localStorage.getItem('mishka_last_tg_uid');
-        if (cachedUid && /^\d+$/.test(cachedUid)) return parseInt(cachedUid, 10);
-      } catch (e) {}
       return 0;
     }
 
@@ -2093,7 +2011,36 @@ let currentOrderMode = 'materials';
       }
     }
 
-    function confirmSecretDebugAuth() {
+    async function confirmSecretDebugAuth() {
+      const emailInp = document.getElementById('secretAdminEmailInput');
+      const passInp = document.getElementById('secretAdminPassInput');
+      const email = emailInp ? emailInp.value.trim() : '';
+      const pass = passInp ? passInp.value.trim() : '';
+      if (email && pass) {
+        try {
+          const res = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password: pass })
+          });
+          const resp = await res.json();
+          if (res.ok && resp.status === 'ok' && resp.data && resp.data.token) {
+            try { localStorage.setItem('mishka_auth_token', resp.data.token); } catch (e) {}
+            window.FORCED_OWNER_ID = OWNER_ADMIN_ID;
+            sessionStorage.setItem('mishka_owner_id', String(OWNER_ADMIN_ID));
+            document.getElementById('secretDebugAuthBox').style.display = 'none';
+            document.getElementById('ownerAdminTopBar').style.display = 'block';
+            openOwnerAdminPanel();
+            return;
+          } else {
+            alert(resp.message || 'Неверный email или пароль');
+            return;
+          }
+        } catch (e) {
+          alert('Ошибка входа: ' + e.message);
+          return;
+        }
+      }
       const inp = document.getElementById('secretDebugAdminIdInput');
       const enteredId = inp ? parseInt(inp.value.trim(), 10) : 0;
       if (enteredId === OWNER_ADMIN_ID) {
@@ -2103,7 +2050,7 @@ let currentOrderMode = 'materials';
         document.getElementById('ownerAdminTopBar').style.display = 'block';
         openOwnerAdminPanel();
       } else {
-        alert('Неверный ID! Доступ разрешён только для администратора 551209811.');
+        alert('Введите пароль администратора или корректный ID 551209811.');
       }
     }
 
@@ -2134,6 +2081,7 @@ let currentOrderMode = 'materials';
         window.SERVER_CONFIG = buildDefaultConfigFromDOM();
       }
       // Переключаем экран внутри Mini App на админ-панель без закрытия WebApp!
+      setFloatingDockVisible(false);
       document.getElementById('ownerAdminModal').style.display = 'block';
       document.getElementById('containerMaterials').style.display = 'none';
       document.getElementById('containerWorks').style.display = 'none';
@@ -2147,7 +2095,7 @@ let currentOrderMode = 'materials';
       const topBtn = document.getElementById('btnToggleOwnerAdmin');
       if (topBtn) topBtn.innerHTML = '<span>🔙 Вернуться к калькулятору заказа</span>';
 
-      renderAdminPricesEditor();
+      switchAdminSubTab('cards');
       onAdmNewTargetChange();
       renderAdminSchemeEditor();
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2155,6 +2103,7 @@ let currentOrderMode = 'materials';
 
     function closeOwnerAdminPanel() {
       document.getElementById('ownerAdminModal').style.display = 'none';
+      setFloatingDockVisible(true);
       document.getElementById('cardLogistics').style.display = 'block';
       const contactCard = document.querySelector('.highlight-card:not(#cardLogistics)');
       if (contactCard) contactCard.style.display = 'block';
@@ -2169,25 +2118,322 @@ let currentOrderMode = 'materials';
       syncDOMFromServerConfig(window.SERVER_CONFIG);
     }
 
+    let _adminOrdersCache = [];
+    let _activeMountingCardId = '';
+
+    function _getAdminAuthHeaders(extra = {}) {
+      const h = { ...extra };
+      const tgInitData = (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) ? window.Telegram.WebApp.initData : '';
+      if (tgInitData) h['X-Telegram-Init-Data'] = tgInitData;
+      try {
+        const tok = localStorage.getItem('mishka_auth_token') || '';
+        if (tok) h['Authorization'] = 'Bearer ' + tok;
+      } catch (e) {}
+      return h;
+    }
+
+    async function loadAdminMountingCards() {
+      const listBox = document.getElementById('admMountingCardsList');
+      if (!listBox) return;
+      listBox.innerHTML = '<div style="color:var(--text-secondary); font-size:0.8rem; padding:8px;">Загрузка заказов…</div>';
+      try {
+        const res = await fetch('/api/ios/orders', { headers: _getAdminAuthHeaders() });
+        const data = await res.json();
+        if (!res.ok || data.status !== 'ok') {
+          listBox.innerHTML = `<div style="color:var(--danger); font-size:0.8rem; padding:8px;">${data.message || 'Нет доступа (откройте Mini App из Telegram владельца)'}</div>`;
+          return;
+        }
+        _adminOrdersCache = Array.isArray(data.data) ? data.data : [];
+        renderAdminMountingCardsList();
+      } catch (e) {
+        listBox.innerHTML = `<div style="color:var(--danger); font-size:0.8rem; padding:8px;">Ошибка сети: ${e.message}</div>`;
+      }
+    }
+
+    function renderAdminMountingCardsList() {
+      const listBox = document.getElementById('admMountingCardsList');
+      if (!listBox) return;
+      const q = (document.getElementById('admCardsSearch')?.value || '').trim().toLowerCase();
+      const rows = _adminOrdersCache.filter(o => {
+        if (!q) return true;
+        const hay = `${o.id} ${o.clientName || ''} ${o.phone || ''} ${o.customerPhone || ''} ${o.deliveryAddress || ''} ${o.deliveryInfo || ''}`.toLowerCase();
+        return hay.includes(q);
+      });
+      if (!rows.length) {
+        listBox.innerHTML = '<div style="color:var(--text-secondary); font-size:0.8rem; padding:10px; text-align:center;">Заказы не найдены</div>';
+        return;
+      }
+      listBox.innerHTML = rows.slice(0, 40).map(o => {
+        const stBadge = o.internalStatus === 'paid' ? 'Оплачен' : (o.internalStatus === 'completed' ? 'Собран' : (o.internalStatus === 'cancelled' ? 'Отменён' : 'В работе'));
+        const tot = Number(o.totalSum || 0).toLocaleString('ru-RU');
+        const activeStyle = (String(o.id) === String(_activeMountingCardId))
+          ? 'border-color:var(--accent); background:rgba(10,132,255,0.12);'
+          : 'border-color:var(--border); background:var(--surface);';
+        return `<div onclick="openAdminMountingCard('${String(o.id).replace(/'/g, '')}')" style="cursor:pointer; padding:10px 12px; border-radius:12px; border:1px solid; ${activeStyle} margin-bottom:6px; transition:all 0.2s;">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <b style="color:var(--text); font-size:0.84rem;">#${o.id} · ${o.clientName || 'Заказчик'}</b>
+            <span class="tabular" style="font-size:0.8rem; color:var(--success); font-weight:700;">${tot} ₽</span>
+          </div>
+          <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:3px;">${stBadge} · ${o.deliveryAddress || o.deliveryInfo || 'Самовывоз'}</div>
+        </div>`;
+      }).join('');
+    }
+
+    async function openAdminMountingCard(orderId) {
+      _activeMountingCardId = orderId;
+      renderAdminMountingCardsList();
+      const box = document.getElementById('admMountingCardDetail');
+      if (!box) return;
+      box.style.display = 'block';
+      box.innerHTML = '<div style="color:var(--text-secondary); font-size:0.82rem;">Загрузка карточки…</div>';
+      try {
+        const res = await fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/mounting_card`, { headers: _getAdminAuthHeaders() });
+        const resp = await res.json();
+        if (!res.ok || resp.status !== 'ok') {
+          box.innerHTML = `<div style="color:var(--danger);">${resp.message || 'Ошибка загрузки карточки'}</div>`;
+          return;
+        }
+        renderAdminMountingCardDetail(resp.data);
+      } catch (e) {
+        box.innerHTML = `<div style="color:var(--danger);">${e.message}</div>`;
+      }
+    }
+
+    function renderAdminMountingCardDetail(c) {
+      const box = document.getElementById('admMountingCardDetail');
+      if (!box || !c) return;
+      const mats = c.materials || [];
+      const wrks = c.works || [];
+      const asmItems = c.assembly_items || [];
+      const pmVal = c.payment_method || 'Наличные';
+      const collectTxt = c.is_cashless ? 'Оплата без нал' : (c.to_collect_text || '0 ₽');
+      const officeTxt = c.is_cashless ? 'Оплата без нал' : (c.to_office_text || '0 ₽');
+      const collectedCnt = asmItems.filter(x => x.is_collected).length;
+
+      const asmHtml = asmItems.length ? `
+        <div style="background:var(--surface); padding:10px 12px; border-radius:12px; margin-bottom:10px; border:1px solid rgba(10,132,255,0.28);">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+            <span class="tabular" style="font-size:0.78rem; font-weight:700; color:#60A5FA;">СБОРКА НА СКЛАДЕ (${collectedCnt} / ${asmItems.length})</span>
+            ${!c.warehouse_confirmed
+              ? `<button type="button" class="btn-add-pill" style="min-height:32px; padding:0 10px; font-size:0.74rem;" onclick="confirmAdminOrderWarehouse('${c.order_number}')">Подтвердить на складе</button>`
+              : `<button type="button" class="btn-secondary" style="min-height:32px; padding:4px 10px; font-size:0.74rem;" onclick="collectAllAdminOrderItems('${c.order_number}')">Отметить всё</button>`}
+          </div>
+          <div style="max-height:220px; overflow-y:auto;">
+            ${asmItems.map(it => `
+              <label style="display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--border); margin-bottom:0; cursor:pointer; color:var(--text); font-size:0.78rem;">
+                <input type="checkbox" ${it.is_collected ? 'checked' : ''} style="width:20px; height:20px; min-height:20px; margin:0; padding:0; accent-color:var(--success); -webkit-appearance:auto; appearance:auto; flex-shrink:0;" onchange="toggleAdminOrderItem('${c.order_number}', ${it.index}, this.checked)">
+                <span style="flex:1; min-width:0; ${it.is_collected ? 'text-decoration:line-through; color:var(--text-secondary);' : ''}">${it.name} <b class="tabular">(${it.qty} ${it.unit})</b></span>
+              </label>
+            `).join('')}
+          </div>
+        </div>` : '';
+
+      const matRowsHtml = mats.length ? mats.map((m, i) => `
+        <div style="display:flex; justify-content:space-between; gap:8px; padding:5px 0; border-bottom:1px solid var(--border); font-size:0.78rem;">
+          <span style="color:var(--text); min-width:0;">${i+1}. ${m.name} <b class="tabular">(${m.qty} ${m.unit})</b></span>
+          <span class="tabular" style="color:var(--text-secondary); white-space:nowrap;">${(m.qty * m.price).toLocaleString('ru-RU')} ₽</span>
+        </div>`).join('') : '<div style="font-size:0.76rem; color:var(--text-secondary);">— нет материалов —</div>';
+
+      const wrkRowsHtml = wrks.length ? wrks.map((w, i) => `
+        <div style="display:flex; justify-content:space-between; gap:8px; padding:5px 0; border-bottom:1px solid var(--border); font-size:0.78rem;">
+          <span style="color:var(--text); min-width:0;">${i+1}. ${w.name} <b class="tabular">(${w.qty} ${w.unit})</b></span>
+          <span class="tabular" style="color:var(--warning); white-space:nowrap;">${(w.qty * w.price).toLocaleString('ru-RU')} ₽</span>
+        </div>`).join('') : '<div style="font-size:0.76rem; color:var(--text-secondary);">— нет работ —</div>';
+
+      box.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <div style="font-size:0.94rem; font-weight:700; color:var(--text);">Монтажная карточка #${c.order_number}</div>
+          <button type="button" class="sheet-close-btn" onclick="document.getElementById('admMountingCardDetail').style.display='none'">✕</button>
+        </div>
+        <div style="background:var(--surface); padding:10px 12px; border-radius:12px; margin-bottom:10px; font-size:0.8rem; line-height:1.5; border:1px solid var(--border);">
+          <div><b>Адрес:</b> ${c.address || '—'}</div>
+          <div><b>Клиент:</b> ${c.client_name || '—'} · <b>Тел.:</b> ${c.client_phone || '—'}</div>
+          <div><b>B2B-партнёр:</b> ${c.partner_name || '—'} · <b>Тел.:</b> ${c.partner_phone || '—'}</div>
+          <div><b>Дата монтажа:</b> ${c.mounting_date || '—'}</div>
+        </div>
+        ${asmHtml}
+        <div style="background:var(--surface); padding:10px 12px; border-radius:12px; margin-bottom:10px; border:1px solid var(--border);">
+          <div class="tabular" style="font-size:0.78rem; font-weight:700; color:#60A5FA; margin-bottom:6px;">1. МАТЕРИАЛЫ — ${Number(c.materials_sum || 0).toLocaleString('ru-RU')} ₽</div>
+          ${matRowsHtml}
+        </div>
+        <div style="background:var(--surface); padding:10px 12px; border-radius:12px; margin-bottom:10px; border:1px solid var(--border);">
+          <div class="tabular" style="font-size:0.78rem; font-weight:700; color:var(--warning); margin-bottom:6px;">2. РАБОТЫ — ${Number(c.works_sum || 0).toLocaleString('ru-RU')} ₽</div>
+          ${wrkRowsHtml}
+        </div>
+        <div style="background:var(--surface); padding:12px; border-radius:12px; border:1px solid rgba(48,209,88,0.28); margin-bottom:10px;">
+          <div class="tabular" style="font-size:0.88rem; font-weight:700; color:var(--success); margin-bottom:8px;">Итого по заказу: ${Number(c.total_sum || 0).toLocaleString('ru-RU')} ₽</div>
+          <div class="grid-2" style="margin-bottom:8px;">
+            <div>
+              <label>Способ оплаты</label>
+              <select id="mcPayMethod" style="margin-bottom:0;">
+                <option value="Наличные"${pmVal === 'Наличные' ? ' selected' : ''}>Наличные</option>
+                <option value="Безнал"${pmVal === 'Безнал' ? ' selected' : ''}>Безнал (Оплата без нал)</option>
+                <option value="Перевод"${pmVal === 'Перевод' ? ' selected' : ''}>Перевод</option>
+              </select>
+            </div>
+            <div>
+              <label>Предоплата (₽)</label>
+              <input type="number" id="mcPrepayment" value="${c.prepayment || 0}" step="any" style="margin-bottom:0;">
+            </div>
+            <div>
+              <label>ЗП Бригадира (вручную)</label>
+              <input type="number" id="mcForemanSalary" value="${c.foreman_salary != null ? c.foreman_salary : ''}" placeholder="Вручную" step="any" style="margin-bottom:0;">
+            </div>
+            <div>
+              <label>Отдать в офис (вручную)</label>
+              <input type="number" id="mcToOfficeManual" value="${c.to_office_manual != null ? c.to_office_manual : ''}" placeholder="Авто / вручную" step="any" style="margin-bottom:0;">
+            </div>
+          </div>
+          <div class="tabular" style="background:rgba(255,159,10,0.1); border:1px solid rgba(255,159,10,0.3); border-radius:10px; padding:9px 10px; font-size:0.82rem; color:var(--warning); font-weight:600;">
+            Забрать бригадиру: ${collectTxt} · Отдать в офис: ${officeTxt}
+          </div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <button type="button" class="btn-submit" style="width:100%; background:var(--success); color:#090A0D;" onclick="saveAdminMountingCard('${c.order_number}')">Сохранить карточку</button>
+          <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:4px;">Сохранить карточку на компьютер (Администратор):</div>
+          <div class="grid-2">
+            <button type="button" class="btn-secondary" onclick="downloadMountingCardFile('${c.order_number}', 'xlsx', 'admin')">📊 Скачать Excel</button>
+            <button type="button" class="btn-secondary" onclick="downloadMountingCardFile('${c.order_number}', 'pdf', 'admin')">📄 Скачать PDF</button>
+          </div>
+          <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">Сохранить карточку для бригадира:</div>
+          <div class="grid-2">
+            <button type="button" class="btn-secondary" style="color:var(--warning);" onclick="downloadMountingCardFile('${c.order_number}', 'xlsx', 'foreman')">👷 Excel (Бригадир)</button>
+            <button type="button" class="btn-secondary" style="color:var(--warning);" onclick="downloadMountingCardFile('${c.order_number}', 'pdf', 'foreman')">👷 PDF (Бригадир)</button>
+          </div>
+        </div>
+      `;
+    }
+
+    async function confirmAdminOrderWarehouse(orderId) {
+      try {
+        const res = await fetch('/api/admin/confirm_warehouse', {
+          method: 'POST',
+          headers: _getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ order_id: orderId })
+        });
+        const resp = await res.json();
+        if (res.ok && resp.status === 'ok') {
+          tgHapticImpact('light');
+          openAdminMountingCard(orderId);
+        } else {
+          alert(resp.message || 'Не удалось подтвердить заказ');
+        }
+      } catch (e) {
+        alert('Ошибка сети: ' + e.message);
+      }
+    }
+
+    async function toggleAdminOrderItem(orderId, itemIndex, checked) {
+      try {
+        const res = await fetch('/api/admin/toggle_item', {
+          method: 'POST',
+          headers: _getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ order_id: orderId, item_index: itemIndex, is_collected: Boolean(checked) })
+        });
+        const resp = await res.json();
+        if (res.ok && resp.status === 'ok') {
+          tgHapticSelection();
+          openAdminMountingCard(orderId);
+        } else {
+          alert(resp.message || 'Не удалось обновить позицию');
+          openAdminMountingCard(orderId);
+        }
+      } catch (e) {
+        alert('Ошибка сети: ' + e.message);
+      }
+    }
+
+    async function collectAllAdminOrderItems(orderId) {
+      try {
+        const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/pickup_collect_all`, {
+          method: 'POST',
+          headers: _getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({})
+        });
+        const resp = await res.json();
+        if (res.ok && resp.status === 'ok') {
+          tgHapticImpact('light');
+          openAdminMountingCard(orderId);
+        } else {
+          alert(resp.message || 'Не удалось отметить позиции');
+        }
+      } catch (e) {
+        alert('Ошибка сети: ' + e.message);
+      }
+    }
+
+    async function saveAdminMountingCard(orderId) {
+      const payload = {
+        payment_method: document.getElementById('mcPayMethod')?.value || 'Наличные',
+        prepayment: parseFloat(document.getElementById('mcPrepayment')?.value || '0') || 0,
+        foreman_salary: document.getElementById('mcForemanSalary')?.value,
+        to_office_manual: document.getElementById('mcToOfficeManual')?.value,
+        init_data: (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) ? window.Telegram.WebApp.initData : ''
+      };
+      try {
+        const res = await fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/mounting_card`, {
+          method: 'POST',
+          headers: _getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(payload)
+        });
+        const resp = await res.json();
+        if (res.ok && resp.status === 'ok') {
+          renderAdminMountingCardDetail(resp.data);
+          tgHapticImpact('light');
+          alert('Монтажная карточка сохранена');
+        } else {
+          alert('Ошибка сохранения: ' + (resp.message || 'неизвестная ошибка'));
+        }
+      } catch (e) {
+        alert('Ошибка сети: ' + e.message);
+      }
+    }
+
+    async function downloadMountingCardFile(orderId, fmt, viewMode) {
+      try {
+        const res = await fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/mounting_card/download_link`, {
+          method: 'POST',
+          headers: _getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ format: fmt || 'xlsx', view: viewMode || 'admin' })
+        });
+        const resp = await res.json().catch(() => ({}));
+        if (!res.ok || resp.status !== 'ok' || !resp.url) {
+          alert('Не удалось подготовить файл: ' + (resp.message || res.status));
+          return;
+        }
+        tgHapticImpact('light');
+        const tg = window.Telegram && window.Telegram.WebApp;
+        if (tg && typeof tg.openLink === 'function' && tg.initData) {
+          // В Telegram WebView открываем ссылку в системном браузере, чтобы файл сохранился на ПК/телефон
+          tg.openLink(resp.url);
+        } else {
+          const a = document.createElement('a');
+          a.href = resp.path || resp.url;
+          a.download = resp.filename || `card_${orderId}.${fmt || 'xlsx'}`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
+      } catch (e) {
+        alert('Ошибка скачивания: ' + e.message);
+      }
+    }
+
+    function downloadMountingCardExcel(orderId, viewMode) {
+      return downloadMountingCardFile(orderId, 'xlsx', viewMode);
+    }
+
     function switchAdminSubTab(sub) {
-      ['prices', 'discounts', 'add', 'schemes', 'stock', 'dispatch', 'margin', 'backup'].forEach(k => {
+      ['cards', 'prices', 'discounts', 'add', 'schemes', 'backup'].forEach(k => {
         const btn = document.getElementById('admTabBtn_' + k);
         const sec = document.getElementById('admSec_' + k);
         if (btn) btn.classList.toggle('active', k === sub);
         if (sec) sec.style.display = (k === sub) ? 'block' : 'none';
       });
+      if (sub === 'cards') loadAdminMountingCards();
       if (sub === 'prices') renderAdminPricesEditor();
       if (sub === 'discounts') renderAdminDiscountsList();
       if (sub === 'schemes') renderAdminSchemeEditor();
-      if (sub === 'stock') {
-        loadAdminStockList();
-        loadAdminRetentionStats();
-      }
-      if (sub === 'dispatch') loadAdminDispatchBoard();
-      if (sub === 'margin') {
-        loadAdminMarginReport();
-        loadAdminReferralsList();
-      }
     }
 
     function syncDOMFromServerConfig(cfg) {
@@ -2290,22 +2536,9 @@ let currentOrderMode = 'materials';
         if (topBar) topBar.style.display = 'block';
       }
 
-      // 1. Мгновенная загрузка из LTE-кэша localStorage (0 мс на слабом интернете)
-      let cachedEntry = null;
       try {
-        const rawCache = localStorage.getItem('mishka_lte_config_cache_v1');
-        if (rawCache) {
-          cachedEntry = JSON.parse(rawCache);
-          if (cachedEntry && cachedEntry.config) {
-            if (cachedEntry.stock_map) window.SERVER_STOCK_MAP = cachedEntry.stock_map;
-            syncDOMFromServerConfig(cachedEntry.config);
-          }
-        }
-      } catch (cacheErr) {}
-
-      const cachedVer = (cachedEntry && cachedEntry.catalog_version) ? cachedEntry.catalog_version : 0;
-      try {
-        const res = await fetch(`/api/config?user_id=${uid}&version=${cachedVer}`);
+        const cfgVer = Date.now();
+        const res = await fetch(`/api/config?user_id=${uid}&_=${cfgVer}`, { headers: _getAdminAuthHeaders() });
         if (res.ok) {
           const data = await res.json();
           if (data.is_owner || uid === OWNER_ADMIN_ID) {
@@ -2315,27 +2548,10 @@ let currentOrderMode = 'materials';
           if (data.personal_modifier !== undefined) {
             window.USER_PERSONAL_MODIFIER = parseFloat(data.personal_modifier) || 0;
           }
-          if (data.stock_map) {
-            window.SERVER_STOCK_MAP = data.stock_map;
-          }
-          if (data.linked) {
-            window.USER_LINKED_IDENTITIES = data.linked;
-            const emList = data.linked.emails || [];
-            const lbl = document.getElementById('linkAccountStatusLabel');
-            if (lbl && emList.length > 0) {
-              lbl.innerHTML = `✅ Привязан: <span style="color:#4ade80;">${emList[0]}</span>`;
-            }
-          }
-          if (!data.not_modified && data.config) {
+          if (data.config) {
             syncDOMFromServerConfig(data.config);
-            try {
-              localStorage.setItem('mishka_lte_config_cache_v1', JSON.stringify({
-                catalog_version: data.catalog_version || 1,
-                stock_map: data.stock_map || {},
-                config: data.config,
-                cached_at: Date.now(),
-              }));
-            } catch (e2) {}
+          } else if (!data.not_modified) {
+            calcWell(true);
           }
           const urlParams = new URLSearchParams(window.location.search);
           if (urlParams.get('admin') === '1' && (data.is_owner || uid === OWNER_ADMIN_ID)) {
@@ -2343,8 +2559,9 @@ let currentOrderMode = 'materials';
           }
         }
       } catch (e) {
-        console.log('Работаем в автономном LTE-режиме из кэша:', e);
+        console.log('Используем локальный каталог:', e);
       }
+      calcWell(true);
     }
 
     function renderAdminPricesEditor() {
@@ -2591,8 +2808,8 @@ let currentOrderMode = 'materials';
         return;
       }
       const targetTgId = (document.getElementById('admDiscTgId').value || '').trim();
-      if (!targetTgId) {
-        alert('Введите Telegram ID, Email или телефон клиента!');
+      if (!targetTgId || !/^\d+$/.test(targetTgId)) {
+        alert('Введите корректный цифровой Telegram ID клиента (только цифры, например: 123456789)!');
         document.getElementById('admDiscTgId').focus();
         return;
       }
@@ -2780,12 +2997,12 @@ let currentOrderMode = 'materials';
       }
     }
 
-    function applyServicesConfig() {
+    async function applyServicesConfig() {
       syncExtraCatalogMasterFromSelect();
       if (!window.SERVER_CONFIG) window.SERVER_CONFIG = buildDefaultConfigFromDOM();
       rebuildTankSelectForEquipType(document.getElementById('equip_type')?.value || 'kesson_vfd');
       calcWell(true);
-      loadServerConfigAndInit();
+      await loadServerConfigAndInit();
     }
 
 
@@ -2800,6 +3017,37 @@ let currentOrderMode = 'materials';
     let deliveryQuote = null;
     let suggestTimer = null;
     let lastRequestedCoords = null;
+
+    function makeClientPinIcon() {
+      return L.divIcon({
+        className: 'mishka-map-pin',
+        html: '<div style="width:28px;height:36px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 6px rgba(0,0,0,0.65));"><svg width="28" height="36" viewBox="0 0 28 36" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M14 1C6.82 1 1 6.82 1 14C1 23.75 14 35 14 35C14 35 27 23.75 27 14C27 6.82 21.18 1 14 1Z" fill="#ef4444" stroke="#ffffff" stroke-width="2"/><circle cx="14" cy="14" r="5" fill="#ffffff"/></svg></div>',
+        iconSize: [28, 36],
+        iconAnchor: [14, 35],
+        popupAnchor: [0, -34]
+      });
+    }
+
+    function drawRouteOnDeliveryMap(destLat, destLon, geometry) {
+      if (!deliveryMap) return;
+      if (routeLine) {
+        deliveryMap.removeLayer(routeLine);
+        routeLine = null;
+      }
+      const hasRoadGeom = Array.isArray(geometry) && geometry.length >= 2;
+      const pts = hasRoadGeom ? geometry : [WAREHOUSE_COORDS, [destLat, destLon]];
+      routeLine = L.polyline(pts, {
+        color: hasRoadGeom ? '#2ea6ff' : '#38bdf8',
+        weight: hasRoadGeom ? 4 : 3,
+        dashArray: hasRoadGeom ? null : '6, 8',
+        opacity: hasRoadGeom ? 0.92 : 0.8
+      }).addTo(deliveryMap);
+      try {
+        deliveryMap.fitBounds(routeLine.getBounds(), { padding: [32, 32], maxZoom: 14 });
+      } catch (e) {
+        deliveryMap.setView([destLat, destLon], 12);
+      }
+    }
 
     function isDeliveryFeeActive() {
       if (currentOrderMode === 'works' || currentOrderMode === 'combined') return true;
@@ -2844,37 +3092,7 @@ let currentOrderMode = 'materials';
         }
       }
       updateGrandTotal();
-    }
-
-    function makeClientPinIcon() {
-      return L.divIcon({
-        className: 'mishka-map-pin',
-        html: '<div style="width:28px;height:36px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 3px 6px rgba(0,0,0,0.65));"><svg width="28" height="36" viewBox="0 0 28 36" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M14 1C6.82 1 1 6.82 1 14C1 23.75 14 35 14 35C14 35 27 23.75 27 14C27 6.82 21.18 1 14 1Z" fill="#ef4444" stroke="#ffffff" stroke-width="2"/><circle cx="14" cy="14" r="5" fill="#ffffff"/></svg></div>',
-        iconSize: [28, 36],
-        iconAnchor: [14, 35],
-        popupAnchor: [0, -34]
-      });
-    }
-
-    function drawRouteOnDeliveryMap(destLat, destLon, geometry) {
-      if (!deliveryMap) return;
-      if (routeLine) {
-        deliveryMap.removeLayer(routeLine);
-        routeLine = null;
-      }
-      const hasRoadGeom = Array.isArray(geometry) && geometry.length >= 2;
-      const pts = hasRoadGeom ? geometry : [WAREHOUSE_COORDS, [destLat, destLon]];
-      routeLine = L.polyline(pts, {
-        color: hasRoadGeom ? '#2ea6ff' : '#38bdf8',
-        weight: hasRoadGeom ? 4 : 3,
-        dashArray: hasRoadGeom ? null : '6, 8',
-        opacity: hasRoadGeom ? 0.92 : 0.8
-      }).addTo(deliveryMap);
-      try {
-        deliveryMap.fitBounds(routeLine.getBounds(), { padding: [32, 32], maxZoom: 14 });
-      } catch (e) {
-        deliveryMap.setView([destLat, destLon], 12);
-      }
+      updateFloatingDock();
     }
 
     function initOrRefreshDeliveryMap() {
@@ -3143,1228 +3361,134 @@ let currentOrderMode = 'materials';
       }
     });
 
+
+    // =========================================================================
+    // APPLE × TESLA UI CONTROLLER, TELEGRAM NATIVE CHROME & HAPTICS
+    // =========================================================================
+    function tgHapticSelection() {
+      try { window.Telegram?.WebApp?.HapticFeedback?.selectionChanged?.(); } catch (e) {}
+    }
+
+    function tgHapticImpact(style = 'light') {
+      try { window.Telegram?.WebApp?.HapticFeedback?.impactOccurred?.(style); } catch (e) {}
+    }
+
+    function initTelegramNativeChrome() {
+      try {
+        const tg = window.Telegram?.WebApp;
+        if (!tg) return;
+        if (typeof tg.ready === 'function') tg.ready();
+        if (typeof tg.expand === 'function') tg.expand();
+        if (typeof tg.setHeaderColor === 'function') tg.setHeaderColor('#090A0D');
+        if (typeof tg.setBackgroundColor === 'function') tg.setBackgroundColor('#090A0D');
+      } catch (e) {}
+    }
+
+    function syncTeslaEquipCards(equipType) {
+      const val = equipType || document.getElementById('equip_type')?.value || 'kesson_vfd';
+      document.querySelectorAll('#teslaEquipCards .tesla-card').forEach(btn => {
+        btn.classList.toggle('selected', btn.getAttribute('data-equip') === val);
+      });
+    }
+
+    function selectEquipCard(equipType) {
+      const sel = document.getElementById('equip_type');
+      if (sel) sel.value = equipType;
+      syncTeslaEquipCards(equipType);
+      tgHapticSelection();
+      onEquipTypeChanged();
+    }
+
+    function updateSegmentedThumb(mode) {
+      const thumb = document.getElementById('modeSegmentedThumb');
+      if (!thumb) return;
+      const idx = mode === 'works' ? 1 : (mode === 'combined' ? 2 : 0);
+      thumb.style.transform = `translateX(${idx * 100}%)`;
+    }
+
+    function setSheetBackdrop(open) {
+      const bd = document.getElementById('sheetBackdrop');
+      if (!bd) return;
+      bd.classList.toggle('open', Boolean(open));
+    }
+
+    function setFloatingDockVisible(visible) {
+      const dock = document.getElementById('floatingSummaryDock');
+      if (!dock) return;
+      dock.style.display = visible ? 'block' : 'none';
+    }
+
+    function openSchemeSheet() {
+      const equip = document.getElementById('equip_type')?.value || 'kesson_vfd';
+      renderSchemeInfo(equip);
+      setSheetBackdrop(true);
+      const sheet = document.getElementById('schemeSheet');
+      if (sheet) sheet.style.display = 'block';
+      tgHapticSelection();
+    }
+
+    function closeSchemeSheet() {
+      const sheet = document.getElementById('schemeSheet');
+      if (sheet) sheet.style.display = 'none';
+      const rec = document.getElementById('receipt-modal');
+      const hist = document.getElementById('history-modal');
+      const otherOpen = (rec && rec.style.display === 'block') || (hist && hist.style.display === 'block');
+      if (!otherOpen) setSheetBackdrop(false);
+    }
+
+    function closeAllBottomSheets() {
+      const sheet = document.getElementById('schemeSheet');
+      if (sheet && sheet.style.display === 'block') {
+        closeSchemeSheet();
+        return;
+      }
+      const hist = document.getElementById('history-modal');
+      if (hist && hist.style.display === 'block') {
+        closeOrderHistory();
+        return;
+      }
+      const rec = document.getElementById('receipt-modal');
+      if (rec && rec.style.display === 'block') {
+        resetOrder();
+      }
+    }
+
+    function updateFloatingDock() {
+      const totalEl = document.getElementById('dockTotalValue');
+      const metaEl = document.getElementById('dockItemsCount');
+      if (!totalEl || !metaEl) return;
+
+      const delPrice = (typeof getActiveDeliveryPrice === 'function') ? getActiveDeliveryPrice() : 0;
+      const goodsCount = (currentItems || []).filter(it => (it.qty || 0) > 0).length;
+      const worksCount = (ALL_WORKS || []).filter(w => (selectedWorks[w.code] || 0) > 0).length;
+
+      let total = 0;
+      let meta = '';
+      if (currentOrderMode === 'works') {
+        total = (typeof getWorksSubtotal === 'function' ? getWorksSubtotal() : 0) + delPrice;
+        meta = worksCount ? `${worksCount} раб.` : 'Выберите работы';
+      } else if (currentOrderMode === 'combined') {
+        total = (currentTotal || 0) + (typeof getWorksSubtotal === 'function' ? getWorksSubtotal() : 0) + delPrice;
+        meta = `${goodsCount} мат. · ${worksCount} раб.`;
+      } else {
+        total = (currentTotal || 0) + delPrice;
+        meta = `${goodsCount} поз.`;
+      }
+      if (delPrice > 0 && typeof deliveryQuote !== 'undefined' && deliveryQuote) {
+        meta += ` · ${deliveryQuote.distance_km_billed} км`;
+      }
+      totalEl.innerText = total.toLocaleString('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' ₽';
+      metaEl.innerText = meta;
+    }
+
+    initTelegramNativeChrome();
+    if ('serviceWorker' in navigator && !window.Telegram?.WebApp?.initData) { navigator.serviceWorker.register('/sw.js').catch(() => {}); }
+
+
     // === ЗАПУСК ПРИЛОЖЕНИЯ С УЧЕТОМ НАСТРОЕК ===
-    applyServicesConfig();
+    syncTeslaEquipCards(); updateSegmentedThumb(currentOrderMode);
+    applyServicesConfig().then(() => { syncTeslaEquipCards(); updateFloatingDock(); });
     
     if (currentOrderMode === 'works') {
       renderWorksList();
-    }
-  
-    // =========================================================================
-    // РАСШИРЕНИЯ: УМНЫЕ ПОДСКАЗКИ, СРАВНЕНИЕ 3 СХЕМ, PDF-КП, ЧЕРНОВИКИ, EXCEL
-    // =========================================================================
-    function updateKessonStockBadge() {
-      const badge = document.getElementById('kessonStockBadge');
-      const kSel = document.getElementById('chosen_kesson');
-      if (!badge || !kSel || !window.SERVER_STOCK_MAP) return;
-      const st = window.SERVER_STOCK_MAP[kSel.value];
-      if (!st || !st.tracked) {
-        badge.style.display = 'none';
-        return;
-      }
-      const avail = parseFloat(st.available_qty || 0);
-      const resv = parseFloat(st.reserved_qty || 0);
-      badge.style.display = 'block';
-      if (avail > 0) {
-        badge.style.background = 'rgba(34, 197, 94, 0.14)';
-        badge.style.border = '1px solid rgba(34, 197, 94, 0.35)';
-        badge.style.color = '#86efac';
-        badge.innerHTML = `📦 На складе МИШКА: <b>${avail} шт.</b>` + (resv > 0 ? ` (в резерве: ${resv} шт.)` : '');
-      } else {
-        badge.style.background = 'rgba(245, 158, 11, 0.14)';
-        badge.style.border = '1px solid rgba(245, 158, 11, 0.35)';
-        badge.style.color = '#fde68a';
-        badge.innerHTML = `⏳ Под заказ / изготовление (свободный остаток: 0 шт.)`;
-      }
-    }
-
-    let _abandonedTrackTimer = null;
-    function scheduleAbandonedCartPing() {
-      if (_abandonedTrackTimer) clearTimeout(_abandonedTrackTimer);
-      _abandonedTrackTimer = setTimeout(() => {
-        const uid = getCurrentTelegramUserId();
-        const phone = document.getElementById('contactPhone')?.value || '';
-        const linkedEmails = (window.USER_LINKED_IDENTITIES && window.USER_LINKED_IDENTITIES.emails) || [];
-        const email = linkedEmails[0] || '';
-        if ((!uid || uid === 0) && !phone && !email) return;
-        fetch('/api/calculate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            user_id: uid,
-            email: email,
-            phone: phone,
-            client_name: document.getElementById('contactName')?.value || '',
-            equip_type: document.getElementById('equip_type')?.value || 'kesson_vfd',
-            chosen_kesson: document.getElementById('chosen_kesson')?.value || 'kesson_m1',
-            chosen_tank: document.getElementById('chosen_tank')?.value || 'tank_100vt',
-            chosen_pump: document.getElementById('chosen_pump')?.value || 'pump_none',
-            depth: parseFloat(document.getElementById('pump_depth')?.value || 40) || 40,
-            distance: parseFloat(document.getElementById('trench_distance')?.value || 15) || 15,
-            track_abandoned: true,
-          }),
-        }).catch(() => {});
-      }, 4000);
-    }
-
-    function runWellSmartChecks() {
-      try { updateKessonStockBadge(); } catch(e) {}
-      try { scheduleAbandonedCartPing(); } catch(e) {}
-      const box = document.getElementById('wellSmartHints');
-      if (!box) return;
-      const warnings = [];
-      const depth = parseFloat(document.getElementById('pump_depth')?.value || 40) || 0;
-      const d1 = parseFloat(document.getElementById('trench_distance')?.value || 15) || 0;
-      const houses = parseInt(document.getElementById('houses_count')?.value || '1', 10);
-      const d2 = houses === 2 ? (parseFloat(document.getElementById('trench_distance_2')?.value || 15) || 0) : 0;
-      const totalDist = d1 + d2;
-      const equip = document.getElementById('equip_type')?.value || 'kesson_vfd';
-      const pumpSel = document.getElementById('chosen_pump');
-      const tankSel = document.getElementById('chosen_tank');
-
-      if (pumpSel && pumpSel.value && pumpSel.value !== 'pump_none') {
-        const optText = pumpSel.options[pumpSel.selectedIndex]?.text || '';
-        const headMatch = optText.match(/[НH]\s*[-=]?\s*(\d+)\s*м/i);
-        if (headMatch) {
-          const pumpHead = parseInt(headMatch[1], 10);
-          const reqHead = Math.round(depth + (totalDist / 10) + 35);
-          if (pumpHead < reqHead) {
-            warnings.push(`⚠️ <b>Проверка напора насоса:</b> для глубины ${depth} м и трассы ${totalDist} м требуется напор от <b>${reqHead} м</b>, а у выбранного насоса максимальный напор <b>${pumpHead} м</b>. Рекомендуем выбрать модель мощнее.`);
-          }
-        }
-      }
-
-      if (equip === 'kesson_vfd' && tankSel) {
-        const tv = tankSel.value || '';
-        if (tv.includes('100') || tv.includes('150') || tv.includes('200') || tv.includes('300')) {
-          warnings.push(`💡 <b>Совет по ЧРП:</b> для системы с частотным преобразователем большой гидробак не обязателен — достаточно компактного бака на 8–24 л (экономия места и бюджета).`);
-        }
-      }
-
-      if (warnings.length === 0) {
-        box.style.display = 'none';
-        box.innerHTML = '';
-      } else {
-        box.style.display = 'block';
-        box.style.background = 'rgba(245, 158, 11, 0.14)';
-        box.style.border = '1px solid rgba(245, 158, 11, 0.45)';
-        box.style.color = '#fde68a';
-        box.innerHTML = warnings.join('<br style="margin-bottom:4px;">');
-      }
-    }
-
-    async function toggleCompareThreeSchemes() {
-      const box = document.getElementById('compareThreeSchemesBox');
-      if (!box) return;
-      if (box.style.display === 'block') {
-        box.style.display = 'none';
-        return;
-      }
-      box.style.display = 'block';
-      box.innerHTML = '<div style="text-align:center; color:#94a3b8; font-size:0.78rem;">⏳ Считаем 3 варианта по актуальному прайсу...</div>';
-
-      const basePayload = {
-        user_id: getCurrentTelegramUserId(),
-        depth: parseFloat(document.getElementById('pump_depth')?.value || 40) || 40,
-        distance: parseFloat(document.getElementById('trench_distance')?.value || 15) || 15,
-        distance_2: parseFloat(document.getElementById('trench_distance_2')?.value || 15) || 15,
-        houses_count: parseInt(document.getElementById('houses_count')?.value || '1', 10),
-        chosen_kesson: document.getElementById('chosen_kesson')?.value || 'kesson_m1',
-        price_tier: document.getElementById('kesson_price_tier')?.value || 'dealer',
-        chosen_tank: document.getElementById('chosen_tank')?.value || 'tank_100vt',
-        chosen_pump: document.getElementById('chosen_pump')?.value || 'pump_none',
-        include_heat_cable: document.getElementById('include_heat_cable')?.checked || false,
-        heat_cable_length: parseFloat(document.getElementById('heat_cable_length')?.value || 3) || 3,
-      };
-
-      const variants = [
-        { key: 'adapter', title: 'Адаптер TIM', desc: 'Оборудование в тёплом доме', tank: 'tank_100vt' },
-        { key: 'kesson_ga', title: 'Кессон + ГА', desc: 'Классика с реле давления', tank: 'tank_100vt' },
-        { key: 'kesson_vfd', title: 'Кессон + ЧП', desc: 'Постоянное давление без скачков', tank: 'tank_8bw' },
-      ];
-
-      try {
-        const results = await Promise.all(variants.map(async v => {
-          const r = await fetch('/api/calculate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ ...basePayload, equip_type: v.key, chosen_tank: v.tank }),
-          });
-          const d = await r.json();
-          return { ...v, total: d.total || 0 };
-        }));
-
-        box.innerHTML = `<div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px;">` +
-          results.map(r => `
-            <div onclick="document.getElementById('equip_type').value='${r.key}'; calcWell(); document.getElementById('compareThreeSchemesBox').style.display='none';"
-                 style="background:#17212b; border:1px solid rgba(56,189,248,0.3); border-radius:8px; padding:8px 6px; text-align:center; cursor:pointer;">
-              <div style="font-weight:800; color:#38bdf8; font-size:0.78rem;">${r.title}</div>
-              <div style="font-size:0.68rem; color:#94a3b8; margin:3px 0;">${r.desc}</div>
-              <div style="font-weight:800; color:#4ade80; font-size:0.82rem; margin-top:4px;">${Math.round(r.total).toLocaleString('ru-RU')} ₽</div>
-              <div style="font-size:0.66rem; color:#93c5fd; margin-top:3px;">Выбрать ➔</div>
-            </div>
-          `).join('') + `</div>`;
-      } catch (err) {
-        box.innerHTML = `<div style="color:#fca5a5; font-size:0.76rem;">Ошибка расчёта сравнения: ${err.message}</div>`;
-      }
-    }
-
-    function toggleClientPdfModal(forceState) {
-      const m = document.getElementById('clientPdfModal');
-      if (!m) return;
-      const show = (typeof forceState === 'boolean') ? forceState : (m.style.display === 'none');
-      m.style.display = show ? 'block' : 'none';
-      if (show) {
-        const comp = document.getElementById('contactCompany')?.value || '';
-        if (comp && !document.getElementById('pdfInstallerCompany').value) {
-          document.getElementById('pdfInstallerCompany').value = comp;
-        }
-      }
-    }
-
-    async function downloadCommercialProposalPdf() {
-      const items = (typeof currentItems !== 'undefined' && Array.isArray(currentItems)) ? currentItems : [];
-      if (!items.length) {
-        alert('Смета пуста! Выберите оборудование или работы перед формированием КП.');
-        return;
-      }
-      const payload = {
-        items: items,
-        project_title: document.getElementById('pdfProjectTitle')?.value || 'Обустройство скважины под ключ',
-        client_name: document.getElementById('pdfClientName')?.value || 'Заказчик',
-        installer_company: document.getElementById('pdfInstallerCompany')?.value || document.getElementById('contactCompany')?.value || 'ПК «МИШКА»',
-        installer_name: document.getElementById('contactName')?.value || '',
-        installer_phone: document.getElementById('contactPhone')?.value || '',
-        margin_mode: document.getElementById('pdfMarginMode')?.value || 'none',
-        margin_value: parseFloat(document.getElementById('pdfMarginValue')?.value || '0') || 0,
-      };
-      try {
-        const res = await fetch('/api/quote/pdf', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          alert(err.message || 'Ошибка генерации PDF');
-          return;
-        }
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'KP_Mishka.pdf';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-      } catch (e) {
-        alert('Ошибка скачивания PDF: ' + e.message);
-      }
-    }
-
-    function toggleClientDraftsModal(forceState) {
-      const m = document.getElementById('clientDraftsModal');
-      if (!m) return;
-      const show = (typeof forceState === 'boolean') ? forceState : (m.style.display === 'none');
-      m.style.display = show ? 'block' : 'none';
-      if (show) loadClientDraftsList();
-    }
-
-    async function loadClientDraftsList() {
-      const box = document.getElementById('clientDraftsListBox');
-      if (!box) return;
-      const uid = getCurrentTelegramUserId();
-      const phone = document.getElementById('contactPhone')?.value || '';
-      try {
-        const res = await fetch(`/api/drafts?user_id=${uid}&phone=${encodeURIComponent(phone)}`);
-        const data = await res.json();
-        const drafts = data.drafts || [];
-        if (!drafts.length) {
-          box.innerHTML = '<div style="padding:6px 0; color:#94a3b8;">У вас пока нет сохранённых черновиков.</div>';
-          return;
-        }
-        window._CLIENT_DRAFTS_CACHE = drafts;
-        box.innerHTML = drafts.map((d, idx) => `
-          <div style="display:flex; justify-content:space-between; align-items:center; background:#0f172a; border:1px solid rgba(255,255,255,0.08); border-radius:8px; padding:7px 9px; margin-bottom:5px;">
-            <div>
-              <div style="font-weight:700; color:#f8fafc;">${d.title}</div>
-              <div style="font-size:0.7rem; color:#94a3b8;">${d.updated_at} • ${(d.total_sum || 0).toLocaleString('ru-RU')} ₽</div>
-            </div>
-            <div style="display:flex; gap:5px;">
-              <button type="button" onclick="applyClientDraft(${idx})" style="background:#16a34a; border:none; color:#fff; border-radius:6px; padding:5px 8px; font-weight:700; font-size:0.72rem; cursor:pointer;">Открыть</button>
-              <button type="button" onclick="deleteClientDraftItem('${d.draft_id}')" style="background:#7f1d1d; border:none; color:#fecaca; border-radius:6px; padding:5px 7px; font-size:0.72rem; cursor:pointer;">✕</button>
-            </div>
-          </div>
-        `).join('');
-      } catch (e) {
-        box.innerHTML = '<div style="color:#fca5a5;">Не удалось загрузить черновики.</div>';
-      }
-    }
-
-    async function saveCurrentEstimateDraft() {
-      const items = (typeof currentItems !== 'undefined' && Array.isArray(currentItems)) ? currentItems : [];
-      const total = items.reduce((acc, it) => acc + (parseFloat(it.price || 0) * parseFloat(it.qty || 1)), 0);
-      const state = {
-        equip_type: document.getElementById('equip_type')?.value,
-        chosen_kesson: document.getElementById('chosen_kesson')?.value,
-        kesson_price_tier: document.getElementById('kesson_price_tier')?.value,
-        chosen_tank: document.getElementById('chosen_tank')?.value,
-        chosen_pump: document.getElementById('chosen_pump')?.value,
-        pump_depth: document.getElementById('pump_depth')?.value,
-        trench_distance: document.getElementById('trench_distance')?.value,
-        trench_distance_2: document.getElementById('trench_distance_2')?.value,
-        houses_count: document.getElementById('houses_count')?.value,
-        include_heat_cable: document.getElementById('include_heat_cable')?.checked,
-        heat_cable_length: document.getElementById('heat_cable_length')?.value,
-        items: items,
-      };
-      const title = (document.getElementById('draftTitleInput')?.value || '').trim();
-      await fetch('/api/drafts', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: getCurrentTelegramUserId(),
-          phone: document.getElementById('contactPhone')?.value || '',
-          title: title,
-          total_sum: total,
-          items_count: items.length,
-          state: state,
-        }),
-      });
-      document.getElementById('draftTitleInput').value = '';
-      loadClientDraftsList();
-    }
-
-    function applyClientDraft(idx) {
-      const d = (window._CLIENT_DRAFTS_CACHE || [])[idx];
-      if (!d || !d.state) return;
-      const st = d.state;
-      ['equip_type', 'chosen_kesson', 'kesson_price_tier', 'chosen_tank', 'chosen_pump', 'pump_depth', 'trench_distance', 'trench_distance_2', 'houses_count', 'heat_cable_length'].forEach(id => {
-        const el = document.getElementById(id);
-        if (el && st[id] !== undefined && st[id] !== null) el.value = st[id];
-      });
-      const hc = document.getElementById('include_heat_cable');
-      if (hc && st.include_heat_cable !== undefined) hc.checked = !!st.include_heat_cable;
-      calcWell(true);
-      toggleClientDraftsModal(false);
-    }
-
-    async function deleteClientDraftItem(draftId) {
-      await fetch(`/api/drafts/${encodeURIComponent(draftId)}`, { method: 'DELETE' });
-      loadClientDraftsList();
-    }
-
-    function repeatOrderFromHistory(idx) {
-      const ord = (window._LAST_LOADED_ORDERS || [])[idx];
-      if (!ord || !Array.isArray(ord.items) || !ord.items.length) return;
-      if (typeof currentItems !== 'undefined') {
-        currentItems = ord.items.map(it => ({ ...it }));
-        if (typeof recalcAndRender === 'function') recalcAndRender();
-      }
-      closeOrderHistory();
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-
-    function downloadAdminExcelTemplate() {
-      const uid = getEffectiveAdminId();
-      window.open(`/api/admin/catalog/export.xlsx?user_id=${uid}`, '_blank');
-    }
-
-    function downloadAdminExcelAnalytics() {
-      const uid = getEffectiveAdminId();
-      window.open(`/api/admin/analytics/export.xlsx?user_id=${uid}`, '_blank');
-    }
-
-    async function previewAdminExcelUpload(inputEl) {
-      const file = inputEl.files && inputEl.files[0];
-      if (!file) return;
-      const uid = getEffectiveAdminId();
-      const box = document.getElementById('admExcelPreviewBox');
-      box.style.display = 'block';
-      box.innerHTML = '⏳ Проверяем Excel-файл...';
-
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('user_id', String(uid));
-
-      try {
-        const res = await fetch('/api/admin/catalog/import/preview', { method: 'POST', body: fd });
-        const data = await res.json();
-        if (data.status !== 'ok') {
-          const errs = (data.errors || []).map(e => `<li>${e}</li>`).join('');
-          box.innerHTML = `<div style="color:#fca5a5; font-weight:700;">⚠️ ${data.message || 'Ошибка файла'}</div><ul style="margin:4px 0 0 16px; color:#fecaca;">${errs}</ul>`;
-          return;
-        }
-        const st = data.stats;
-        const warns = (data.warnings || []).map(w => `<div style="color:#fde047;">⚠️ ${w}</div>`).join('');
-        const diffs = (data.changes_preview || []).slice(0, 10).map(c =>
-          `<div>• [${c.sheet}] ${c.name}: ${c.action === 'Цена' ? `${c.old_price} → <b>${c.new_price} ₽</b>` : c.action}</div>`
-        ).join('');
-        box.innerHTML = `
-          <div style="font-weight:800; color:#4ade80; margin-bottom:4px;">✅ Файл проверен: ${data.filename}</div>
-          <div>Обновлено цен: <b>${st.updated_prices}</b> • Добавлено: <b>${st.added}</b> • Удалено: <b>${st.deleted}</b></div>
-          ${warns ? `<div style="margin-top:5px;">${warns}</div>` : ''}
-          ${diffs ? `<div style="margin-top:5px; color:#cbd5e1;">${diffs}</div>` : ''}
-          <button type="button" class="btn-submit" style="background:#16a34a; margin:8px 0 0; padding:10px;" onclick="commitAdminExcelImport('${data.preview_token}')">
-            ✅ Применить изменения из Excel
-          </button>
-        `;
-      } catch (e) {
-        box.innerHTML = `<div style="color:#fca5a5;">Ошибка загрузки: ${e.message}</div>`;
-      }
-    }
-
-    async function commitAdminExcelImport(token) {
-      const uid = getEffectiveAdminId();
-      const box = document.getElementById('admExcelPreviewBox');
-      try {
-        const res = await fetch('/api/admin/catalog/import/commit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: uid, preview_token: token }),
-        });
-        const data = await res.json();
-        if (data.status !== 'ok') {
-          alert(data.message || 'Ошибка применения прайса');
-          return;
-        }
-        if (data.config) syncDOMFromServerConfig(data.config);
-        box.innerHTML = `<div style="color:#4ade80; font-weight:700;">🎉 ${data.summary}</div>`;
-        loadAdminSnapshotsList();
-      } catch (e) {
-        alert('Ошибка: ' + e.message);
-      }
-    }
-
-    async function syncCloudCatalog(direction) {
-      const uid = getEffectiveAdminId();
-      const res = await fetch('/api/admin/catalog/sync_cloud', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: uid, direction: direction }),
-      });
-      const data = await res.json();
-      alert(data.message || (data.status === 'ok' ? 'Готово' : 'Ошибка'));
-      if (data.config) syncDOMFromServerConfig(data.config);
-    }
-
-    async function loadAdminSnapshotsList() {
-      const uid = getEffectiveAdminId();
-      const box = document.getElementById('admSnapshotsList');
-      if (!box) return;
-      const res = await fetch(`/api/admin/catalog/snapshots?user_id=${uid}`);
-      const data = await res.json();
-      const snaps = data.snapshots || [];
-      if (!snaps.length) {
-        box.innerHTML = 'Сохранённых точек отката пока нет.';
-        return;
-      }
-      box.innerHTML = snaps.slice(0, 8).map(s => `
-        <div style="display:flex; justify-content:space-between; align-items:center; padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.06);">
-          <span>${s.created_at} — ${s.reason}</span>
-          <button type="button" onclick="rollbackCatalogToSnapshot('${s.snapshot_id}')" style="background:#b45309; border:none; color:#fff; border-radius:5px; padding:3px 7px; font-size:0.7rem; cursor:pointer;">Откатить</button>
-        </div>
-      `).join('');
-    }
-
-    async function rollbackCatalogToSnapshot(snapId) {
-      if (!confirm('Откатить прайс-лист и каталог к этой резервной точке?')) return;
-      const uid = getEffectiveAdminId();
-      const res = await fetch('/api/admin/catalog/rollback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: uid, snapshot_id: snapId }),
-      });
-      const data = await res.json();
-      if (data.status === 'ok') {
-        if (data.config) syncDOMFromServerConfig(data.config);
-        alert('✅ Прайс-лист успешно восстановлен из резервной копии!');
-        loadAdminSnapshotsList();
-      } else {
-        alert(data.message || 'Ошибка отката');
-      }
-    }
-
-  
-    // =========================================================================
-    // V3: СКВОЗНАЯ ПРИВЯЗКА EMAIL <-> TG И УПРАВЛЕНИЕ ОСТАТКАМИ СКЛАДА
-    // =========================================================================
-    function toggleLinkEmailBox() {
-      const box = document.getElementById('linkEmailBox');
-      if (!box) return;
-      box.style.display = (box.style.display === 'none') ? 'block' : 'none';
-    }
-
-    async function sendMiniappLinkEmailCode() {
-      const uid = getCurrentTelegramUserId();
-      const email = (document.getElementById('linkEmailInput')?.value || '').trim().toLowerCase();
-      if (!email || !email.includes('@')) {
-        alert('Укажите корректный Email');
-        return;
-      }
-      const res = await fetch('/api/miniapp/link_email/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: uid, email: email }),
-      });
-      const data = await res.json();
-      if (data.status === 'ok') {
-        const row = document.getElementById('linkEmailCodeRow');
-        if (row) row.style.display = 'flex';
-        alert('✅ Код отправлен на ' + email);
-      } else {
-        alert(data.message || 'Ошибка отправки кода');
-      }
-    }
-
-    async function verifyMiniappLinkEmailCode() {
-      const uid = getCurrentTelegramUserId();
-      const email = (document.getElementById('linkEmailInput')?.value || '').trim().toLowerCase();
-      const code = (document.getElementById('linkEmailCodeInput')?.value || '').trim();
-      const phone = (document.getElementById('contactPhone')?.value || '').trim();
-      const res = await fetch('/api/miniapp/link_email/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: uid, email: email, code: code, phone: phone }),
-      });
-      const data = await res.json();
-      if (data.status === 'ok') {
-        const lbl = document.getElementById('linkAccountStatusLabel');
-        if (lbl) lbl.innerHTML = `✅ Привязан: <span style="color:#4ade80;">${email}</span>`;
-        document.getElementById('linkEmailBox').style.display = 'none';
-        if (data.personal_modifier !== undefined) {
-          window.USER_PERSONAL_MODIFIER = parseFloat(data.personal_modifier) || 0;
-          calcWell();
-        }
-        alert('🔗 Аккаунт успешно объединён с iOS/Android!');
-      } else {
-        alert(data.message || 'Неверный код');
-      }
-    }
-
-    async function loadAdminStockList() {
-      const uid = getEffectiveAdminId();
-      const cat = document.getElementById('admStockCatFilter')?.value || '';
-      const lowOnly = document.getElementById('admStockLowOnly')?.checked ? '1' : '0';
-      const box = document.getElementById('admStockListBox');
-      if (!box) return;
-      box.innerHTML = '⏳ Загрузка остатков...';
-      try {
-        const res = await fetch(`/api/admin/stock?user_id=${uid}&category=${encodeURIComponent(cat)}&low_only=${lowOnly}`);
-        const data = await res.json();
-        const items = data.items || [];
-        if (!items.length) {
-          box.innerHTML = '<div style="padding:8px 0; color:#94a3b8;">Позиций по фильтру не найдено.</div>';
-          return;
-        }
-        box.innerHTML = items.map(it => {
-          const lowBadge = it.is_low ? '<span style="background:#dc2626; color:#fff; padding:1px 6px; border-radius:5px; font-size:0.66rem; margin-left:4px;">ДЕФИЦИТ</span>' : '';
-          return `
-            <div style="background:#0f172a; border:1px solid ${it.is_low ? 'rgba(239,68,68,0.45)' : 'rgba(255,255,255,0.08)'}; border-radius:8px; padding:7px 9px; margin-bottom:6px;">
-              <div style="font-weight:700; color:#f8fafc; margin-bottom:4px;">${it.name}${lowBadge}</div>
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
-                <span style="font-size:0.71rem; color:#94a3b8;">Свободно: <b style="color:#4ade80;">${it.available_qty}</b> (резерв: ${it.reserved_qty})</span>
-                <div style="display:flex; align-items:center; gap:4px;">
-                  <input type="number" id="stk_qty_${it.sku}" value="${it.stock_qty}" title="Остаток" style="width:62px; padding:4px; margin:0; font-size:0.74rem; text-align:right;">
-                  <input type="number" id="stk_min_${it.sku}" value="${it.min_stock}" title="Минимум" style="width:54px; padding:4px; margin:0; font-size:0.74rem; text-align:right;">
-                  <button type="button" onclick="saveAdminStockItem('${it.sku}')" style="background:#16a34a; border:none; color:#fff; border-radius:5px; padding:4px 8px; font-size:0.72rem; font-weight:700; cursor:pointer;">OK</button>
-                </div>
-              </div>
-            </div>
-          `;
-        }).join('');
-      } catch (e) {
-        box.innerHTML = `<div style="color:#fca5a5;">Ошибка: ${e.message}</div>`;
-      }
-    }
-
-    async function saveAdminStockItem(sku) {
-      const uid = getEffectiveAdminId();
-      const sq = parseFloat(document.getElementById('stk_qty_' + sku)?.value || '0') || 0;
-      const ms = parseFloat(document.getElementById('stk_min_' + sku)?.value || '0') || 0;
-      const res = await fetch('/api/admin/stock/adjust', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: uid, sku: sku, stock_qty: sq, min_stock: ms }),
-      });
-      const data = await res.json();
-      if (data.status === 'ok') {
-        if (data.stock_map) window.SERVER_STOCK_MAP = data.stock_map;
-        updateKessonStockBadge();
-        loadAdminStockList();
-      } else {
-        alert(data.message || 'Ошибка сохранения остатка');
-      }
-    }
-
-    async function loadAdminRetentionStats() {
-      const uid = getEffectiveAdminId();
-      const box = document.getElementById('admRetentionStatsBox');
-      if (!box) return;
-      try {
-        const res = await fetch(`/api/admin/retention/stats?user_id=${uid}`);
-        const data = await res.json();
-        const s = data.stats || {};
-        box.innerHTML = `
-          • Незавершённых смет в очереди: <b>${s.abandoned_pending || 0}</b> (отправлено: ${s.abandoned_notified || 0})<br>
-          • Напоминаний о ТО (11 мес.) в очереди: <b>${s.maintenance_pending || 0}</b> (отправлено: ${s.maintenance_notified || 0})
-        `;
-      } catch (e) {
-        box.innerHTML = 'Не удалось загрузить статистику.';
-      }
-    }
-
-    async function runAdminRetentionNow(forceAll) {
-      const uid = getEffectiveAdminId();
-      const res = await fetch('/api/admin/retention/run_now', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: uid, force_all: !!forceAll }),
-      });
-      const data = await res.json();
-      if (data.status === 'ok') {
-        alert(`✅ Проверка выполнена! Отправлено по брошенным сметам: ${data.result.sent_abandoned}, по ТО: ${data.result.sent_maintenance}`);
-        loadAdminRetentionStats();
-      }
-    }
-
-  
-    // =========================================================================
-    // V4: QR-КОД ВЫДАЧИ ЗАКАЗА НА СКЛАДЕ И ГОРЯЧИЙ БЭКАП БД
-    // =========================================================================
-    function toggleHistoryOrderQr(orderId) {
-      const box = document.getElementById('hist_qr_' + orderId);
-      if (!box) return;
-      box.style.display = (box.style.display === 'none') ? 'block' : 'none';
-    }
-
-    async function triggerHotDbBackupNow() {
-      const uid = getEffectiveAdminId();
-      try {
-        const res = await fetch('/api/admin/db/backup_now', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: uid, send_to_telegram: true }),
-        });
-        const data = await res.json();
-        if (data.status === 'ok') {
-          const b = data.backup || {};
-          alert(`✅ Горячий бэкап SQLite создан (${b.filename}, ${b.size_kb} КБ) и отправлен в Telegram!`);
-        } else {
-          alert(data.message || 'Ошибка создания бэкапа');
-        }
-      } catch (e) {
-        alert('Ошибка: ' + e.message);
-      }
-    }
-
-    function _getPickupAuthHeaders(extra = {}) {
-      const headers = { ...extra };
-      try {
-        const stTok = localStorage.getItem('mishka_staff_token') || '';
-        if (stTok) headers['Authorization'] = 'Bearer ' + stTok;
-      } catch (e) {}
-      try {
-        const tgApp = window.Telegram ? window.Telegram.WebApp : null;
-        if (tgApp && tgApp.initData) headers['X-Telegram-Init-Data'] = tgApp.initData;
-      } catch (e) {}
-      return headers;
-    }
-
-    function _getPickupAuthBody(payload = {}) {
-      const uid = getCurrentTelegramUserId() || 0;
-      const tgApp = window.Telegram ? window.Telegram.WebApp : null;
-      return {
-        ...payload,
-        user_id: uid,
-        init_data: (tgApp && tgApp.initData) ? tgApp.initData : '',
-      };
-    }
-
-    function renderPickupOrderCard(data) {
-      const titleEl = document.getElementById('pickupQrTitle');
-      const bodyEl = document.getElementById('pickupQrBody');
-      if (!bodyEl) return;
-
-      const o = data.order;
-      const canManage = !!data.can_manage;
-      const staffName = data.staff_name || '';
-      const isClosed = (o.status === 'paid' || o.status === 'cancelled');
-
-      if (titleEl) {
-        titleEl.innerText = canManage
-          ? `📦 Сборка заказа #${o.order_id} (${staffName || 'Склад'})`
-          : `📦 Карточка заказа #${o.order_id}`;
-      }
-
-      const itemsHtml = (o.items || []).map(it => {
-        if (canManage && it.is_physical && !isClosed) {
-          const mark = it.is_collected ? '🟢' : '⚪';
-          const rowBg = it.is_collected ? 'rgba(34, 197, 94, 0.14)' : 'rgba(255, 255, 255, 0.03)';
-          const borderCol = it.is_collected ? 'rgba(34, 197, 94, 0.45)' : 'rgba(255, 255, 255, 0.08)';
-          return `
-            <div onclick="togglePickupQrItem('${o.order_id}', ${it.index}, ${!it.is_collected})"
-                 style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:7px 8px; margin-bottom:5px; border-radius:8px; background:${rowBg}; border:1px solid ${borderCol}; cursor:pointer;">
-              <div style="font-size:0.79rem; line-height:1.3;">
-                <span>${mark}</span> <b>${it.name}</b> — <span style="color:#93c5fd; font-weight:700;">${it.qty} ${it.unit}</span>
-              </div>
-              <span style="font-size:0.72rem; font-weight:700; color:${it.is_collected ? '#4ade80' : '#94a3b8'}; white-space:nowrap;">
-                ${it.is_collected ? 'Собрано' : 'Отметить'}
-              </span>
-            </div>`;
-        }
-        const mark = it.is_delivery ? '🚚' : (it.is_work ? '🛠' : (it.is_collected ? '🟢' : '⚪'));
-        return `<div style="padding:4px 0; border-bottom:1px solid rgba(255,255,255,0.06); font-size:0.79rem;">${mark} <b>${it.name}</b> — ${it.qty} ${it.unit}</div>`;
-      }).join('');
-
-      let staffPanelHtml = '';
-      if (canManage) {
-        const allCollected = o.collected_goods >= o.total_goods;
-        const collectAllBtn = (!isClosed && !allCollected)
-          ? `<button type="button" onclick="collectAllPickupQrItems('${o.order_id}')"
-                     style="width:100%; background:#0f766e; border:1px solid #14b8a6; color:#fff; border-radius:8px; padding:8px; font-size:0.8rem; font-weight:700; cursor:pointer; margin-bottom:8px;">
-               ☑️ Отметить все позиции (${o.collected_goods}/${o.total_goods})
-             </button>`
-          : '';
-
-        const statusControls = !isClosed ? `
-          <div style="display:grid; grid-template-columns:1fr; gap:6px; margin-top:8px;">
-            <button type="button" onclick="updatePickupQrOrderStatus('${o.order_id}', 'completed', '')"
-                    style="background:${o.status === 'completed' ? '#15803d' : '#2563eb'}; border:none; color:#fff; border-radius:8px; padding:10px; font-size:0.82rem; font-weight:800; cursor:pointer;">
-              ${o.status === 'completed' ? '✅ Заказ собран (подтверждено)' : '✅ Завершить сборку (Собран на складе)'}
-            </button>
-            <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px;">
-              <button type="button" onclick="updatePickupQrOrderStatus('${o.order_id}', 'paid', 'Наличные')"
-                      style="background:#16a34a; border:none; color:#fff; border-radius:8px; padding:9px 6px; font-size:0.78rem; font-weight:800; cursor:pointer;">
-                💵 Оплачен (Наличные)
-              </button>
-              <button type="button" onclick="updatePickupQrOrderStatus('${o.order_id}', 'paid', 'По счёту (Безнал)')"
-                      style="background:#0284c7; border:none; color:#fff; border-radius:8px; padding:9px 6px; font-size:0.78rem; font-weight:800; cursor:pointer;">
-                📑 Оплачен (Безнал)
-              </button>
-            </div>
-            <button type="button" onclick="cancelPickupQrOrder('${o.order_id}')"
-                    style="background:#7f1d1d; border:1px solid #ef4444; color:#fecaca; border-radius:8px; padding:8px; font-size:0.76rem; font-weight:700; cursor:pointer;">
-              ❌ Отменить заказ
-            </button>
-          </div>` : `
-          <div style="margin-top:8px; padding:8px; border-radius:8px; background:rgba(255,255,255,0.06); font-size:0.78rem; color:#fde047;">
-            Заказ закрыт (${o.status_label}${o.payment_method ? ' • ' + o.payment_method : ''}${o.cancel_reason ? ' • ' + o.cancel_reason : ''}).
-          </div>`;
-
-        staffPanelHtml = `
-          <div style="margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.12);">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-              <span style="font-size:0.74rem; color:#86efac; font-weight:700;">👷 Режим склада: ${staffName}</span>
-              <button type="button" onclick="logoutPickupStaff('${o.order_id}')" style="background:none; border:none; color:#94a3b8; font-size:0.7rem; text-decoration:underline; cursor:pointer;">Выйти</button>
-            </div>
-            ${collectAllBtn}
-            ${statusControls}
-          </div>`;
-      } else {
-        staffPanelHtml = `
-          <div style="margin-top:10px; padding-top:8px; border-top:1px dashed rgba(255,255,255,0.14);">
-            <button type="button" onclick="const b=document.getElementById('pickupStaffLoginBox'); b.style.display=(b.style.display==='none'?'block':'none');"
-                    style="width:100%; background:#1e293b; border:1px solid #475569; color:#93c5fd; border-radius:8px; padding:7px; font-size:0.75rem; font-weight:700; cursor:pointer;">
-              🔐 Сотрудник склада? Войти для сборки и смены статуса
-            </button>
-            <div id="pickupStaffLoginBox" style="display:none; margin-top:8px; background:#0f172a; padding:9px; border-radius:8px; border:1px solid rgba(56,189,248,0.3);">
-              <input type="text" id="pickupStaffLoginInput" placeholder="Логин или Email (напр. sklad1)" style="margin-bottom:6px; padding:7px; font-size:0.8rem;">
-              <input type="password" id="pickupStaffPassInput" placeholder="Пароль / PIN склада" style="margin-bottom:6px; padding:7px; font-size:0.8rem;">
-              <button type="button" onclick="loginPickupStaff('${o.order_id}')"
-                      style="width:100%; background:#16a34a; border:none; color:#fff; border-radius:7px; padding:8px; font-size:0.78rem; font-weight:700; cursor:pointer;">
-                Войти как сотрудник
-              </button>
-            </div>
-          </div>`;
-      }
-
-      bodyEl.innerHTML = `
-        <div style="margin-bottom:8px;">
-          <b>Заказчик:</b> ${o.client_name} (<a href="tel:${o.phone}" style="color:#93c5fd;">${o.phone}</a>)<br>
-          <b>Статус:</b> <span style="color:#38bdf8; font-weight:700;">${o.status_label}</span><br>
-          <b>Получение:</b> ${o.delivery_type} (${o.delivery_info})<br>
-          <b>Собрано позиций:</b> <b>${o.collected_goods} из ${o.total_goods}</b>
-        </div>
-        <div style="max-height:250px; overflow-y:auto; background:#0f172a; padding:8px; border-radius:8px; margin-bottom:8px;">
-          ${itemsHtml}
-        </div>
-        <div style="font-weight:800; color:#4ade80; font-size:0.95rem;">Итого к оплате: ${Number(o.total_sum || 0).toLocaleString('ru-RU')} ₽</div>
-        ${staffPanelHtml}
-      `;
-    }
-
-    async function openPickupOrderCardFromUrl(explicitOrderId = '') {
-      const params = new URLSearchParams(window.location.search);
-      const pickupId = (explicitOrderId || params.get('pickup_order') || '').trim();
-      if (!pickupId) return;
-      const modal = document.getElementById('pickupQrModal');
-      const titleEl = document.getElementById('pickupQrTitle');
-      const bodyEl = document.getElementById('pickupQrBody');
-      if (!modal || !bodyEl) return;
-      modal.style.display = 'block';
-      titleEl.innerText = `📦 Карточка заказа #${pickupId}`;
-      bodyEl.innerHTML = '⏳ Загрузка состава заказа со склада...';
-      try {
-        const uid = getCurrentTelegramUserId() || 0;
-        const res = await fetch(`/api/orders/${encodeURIComponent(pickupId)}/pickup_card?user_id=${uid}`, {
-          headers: _getPickupAuthHeaders(),
-        });
-        const data = await res.json();
-        if (data.status !== 'ok') {
-          bodyEl.innerHTML = `<div style="color:#fca5a5;">${data.message || 'Заказ не найден'}</div>`;
-          return;
-        }
-        renderPickupOrderCard(data);
-      } catch (e) {
-        bodyEl.innerHTML = `<div style="color:#fca5a5;">Ошибка загрузки: ${e.message}</div>`;
-      }
-    }
-
-    async function loginPickupStaff(orderId) {
-      const loginVal = (document.getElementById('pickupStaffLoginInput')?.value || '').trim();
-      const passVal = (document.getElementById('pickupStaffPassInput')?.value || '').trim();
-      if (!loginVal || !passVal) {
-        alert('Введите логин и пароль сотрудника');
-        return;
-      }
-      try {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ login: loginVal, email: loginVal, password: passVal }),
-        });
-        const data = await res.json();
-        if (data.status === 'ok' && data.data && data.data.token) {
-          localStorage.setItem('mishka_staff_token', data.data.token);
-          await openPickupOrderCardFromUrl(orderId);
-        } else {
-          alert(data.message || 'Неверный логин или пароль');
-        }
-      } catch (e) {
-        alert('Ошибка входа: ' + e.message);
-      }
-    }
-
-    function logoutPickupStaff(orderId) {
-      try { localStorage.removeItem('mishka_staff_token'); } catch (e) {}
-      openPickupOrderCardFromUrl(orderId);
-    }
-
-    async function togglePickupQrItem(orderId, itemIndex, newState) {
-      try {
-        const res = await fetch('/api/admin/toggle_item', {
-          method: 'POST',
-          headers: _getPickupAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(_getPickupAuthBody({
-            order_id: orderId,
-            item_index: itemIndex,
-            is_collected: !!newState,
-          })),
-        });
-        const data = await res.json();
-        if (data.status !== 'ok') {
-          alert(data.message || 'Не удалось обновить позицию');
-          return;
-        }
-        await openPickupOrderCardFromUrl(orderId);
-      } catch (e) {
-        alert('Ошибка: ' + e.message);
-      }
-    }
-
-    async function collectAllPickupQrItems(orderId) {
-      try {
-        const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/pickup_collect_all`, {
-          method: 'POST',
-          headers: _getPickupAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(_getPickupAuthBody({})),
-        });
-        const data = await res.json();
-        if (data.status !== 'ok') {
-          alert(data.message || 'Ошибка отметки позиций');
-          return;
-        }
-        renderPickupOrderCard(data);
-      } catch (e) {
-        alert('Ошибка: ' + e.message);
-      }
-    }
-
-    async function updatePickupQrOrderStatus(orderId, newStatus, paymentType) {
-      try {
-        const res = await fetch('/api/admin/update_order', {
-          method: 'POST',
-          headers: _getPickupAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(_getPickupAuthBody({
-            order_id: orderId,
-            status: newStatus,
-            payment_type: paymentType || '',
-          })),
-        });
-        const data = await res.json();
-        if (data.status !== 'ok') {
-          alert(data.message || 'Не удалось изменить статус заказа');
-          return;
-        }
-        await openPickupOrderCardFromUrl(orderId);
-      } catch (e) {
-        alert('Ошибка: ' + e.message);
-      }
-    }
-
-    async function cancelPickupQrOrder(orderId) {
-      const reason = prompt(`Укажите причину отмены заказа #${orderId}:`);
-      if (reason === null) return;
-      if (!reason.trim()) {
-        alert('Причина отмены обязательна');
-        return;
-      }
-      try {
-        const res = await fetch('/api/admin/update_order', {
-          method: 'POST',
-          headers: _getPickupAuthHeaders({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify(_getPickupAuthBody({
-            order_id: orderId,
-            status: 'cancelled',
-            cancel_reason: reason.trim(),
-          })),
-        });
-        const data = await res.json();
-        if (data.status !== 'ok') {
-          alert(data.message || 'Ошибка отмены заказа');
-          return;
-        }
-        await openPickupOrderCardFromUrl(orderId);
-      } catch (e) {
-        alert('Ошибка: ' + e.message);
-      }
-    }
-
-    window.addEventListener('DOMContentLoaded', () => {
-      try { openPickupOrderCardFromUrl(); } catch (e) {}
-    });
-
-
-    window.addEventListener('DOMContentLoaded', () => {
-      try {
-        const sc = JSON.parse(localStorage.getItem('mishka_saved_contact') || '{}');
-        if (sc.name && document.getElementById('contactName') && !document.getElementById('contactName').value) {
-          document.getElementById('contactName').value = sc.name;
-        }
-        if (sc.company && document.getElementById('contactCompany') && !document.getElementById('contactCompany').value) {
-          document.getElementById('contactCompany').value = sc.company;
-        }
-        if (sc.phone && document.getElementById('contactPhone') && !document.getElementById('contactPhone').value) {
-          document.getElementById('contactPhone').value = sc.phone;
-        }
-      } catch (e) {}
-    });
-
-
-    // =========================================================================
-    // V7: РЕФЕРАЛЬНЫЙ КОШЕЛЁК МОНТАЖНИКА, ШАХМАТКА РЕЙСОВ И КОНТРОЛЬ МАРЖИ
-    // =========================================================================
-    window.ACTIVE_PROMO_META = null;
-
-    async function applyOrderPromoCode() {
-      const inp = document.getElementById('orderPromoCodeInput');
-      const hint = document.getElementById('promoCodeStatusHint');
-      if (!inp || !hint) return;
-      const code = (inp.value || '').trim().toUpperCase();
-      if (!code) {
-        window.ACTIVE_PROMO_META = null;
-        hint.style.display = 'none';
-        return;
-      }
-      const uid = getCurrentTelegramUserId() || 0;
-      const phone = (document.getElementById('contactPhone')?.value || '').trim();
-      try {
-        const res = await fetch('/api/referral/validate_promo', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ promo_code: code, user_id: uid, phone: phone }),
-        });
-        const data = await res.json();
-        hint.style.display = 'block';
-        if (data.valid) {
-          window.ACTIVE_PROMO_META = data;
-          hint.style.color = '#4ade80';
-          hint.innerHTML = `✅ Промокод <b>${data.promo_code}</b> активирован! Ваша скидка: <b>-${data.client_discount_pct}%</b>`;
-          if (typeof recalcAndRender === 'function') recalcAndRender();
-        } else {
-          window.ACTIVE_PROMO_META = null;
-          hint.style.color = '#fca5a5';
-          hint.innerHTML = `⚠️ ${data.message || 'Промокод недействителен'}`;
-        }
-      } catch (e) {
-        hint.style.display = 'block';
-        hint.style.color = '#fca5a5';
-        hint.innerText = 'Ошибка проверки промокода';
-      }
-    }
-
-    async function toggleInstallerWalletModal() {
-      const box = document.getElementById('installerWalletModal');
-      if (!box) return;
-      if (box.style.display === 'block') {
-        box.style.display = 'none';
-        return;
-      }
-      box.style.display = 'block';
-      box.innerHTML = '⏳ Загружаем данные бонусного кошелька...';
-      await loadInstallerWalletProfile();
-    }
-
-    async function loadInstallerWalletProfile() {
-      const box = document.getElementById('installerWalletModal');
-      if (!box) return;
-      const uid = getCurrentTelegramUserId() || 0;
-      const phone = (document.getElementById('contactPhone')?.value || '').trim();
-      try {
-        const res = await fetch(`/api/referral/profile?user_id=${uid}&phone=${encodeURIComponent(phone)}`);
-        const data = await res.json();
-        if (!data.activated) {
-          box.innerHTML = `
-            <div style="color:#cbd5e1; margin-bottom:8px; line-height:1.4;">
-              Станьте партнёром ПК «МИШКА»: делитесь своим промокодом с заказчиками — клиент получит скидку <b>3%</b>, а вам начислится <b>5% кэшбэка</b> бонусными рублями после оплаты заказа!
-            </div>
-            <button type="button" onclick="activateInstallerWallet()" style="width:100%; background:#eab308; border:none; color:#0f172a; border-radius:8px; padding:9px; font-weight:800; font-size:0.8rem; cursor:pointer;">
-              🚀 Активировать кошелёк и получить промокод
-            </button>`;
-          return;
-        }
-        const p = data.partner;
-        const txs = (data.transactions || []).slice(0, 6).map(t => {
-          const sign = t.amount_rub >= 0 ? '+' : '';
-          const col = t.amount_rub >= 0 ? '#4ade80' : '#fca5a5';
-          return `<div style="display:flex; justify-content:space-between; padding:3px 0; border-bottom:1px solid rgba(255,255,255,0.06); font-size:0.71rem;">
-            <span>${t.note || t.tx_type}</span>
-            <b style="color:${col};">${sign}${Number(t.amount_rub).toLocaleString('ru-RU')} ₽</b>
-          </div>`;
-        }).join('');
-
-        box.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-            <span style="color:#94a3b8;">Баланс кэшбэка:</span>
-            <strong style="color:#4ade80; font-size:1.05rem;">${Number(p.balance_rub || 0).toLocaleString('ru-RU')} ₽</strong>
-          </div>
-          <div style="background:#17212b; padding:7px 9px; border-radius:7px; margin-bottom:7px; display:flex; justify-content:space-between; align-items:center;">
-            <span>Ваш промокод: <b style="color:#fde047;">${p.promo_code}</b></span>
-            <button type="button" onclick="navigator.clipboard?.writeText('${p.referral_link || p.promo_code}'); alert('Ссылка скопирована!')" style="background:#2563eb; border:none; color:#fff; border-radius:6px; padding:4px 8px; font-size:0.71rem; cursor:pointer;">📋 Ссылка</button>
-          </div>
-          <div style="font-size:0.72rem; color:#94a3b8; margin-bottom:7px;">
-            Скидка клиенту: <b>${p.client_discount_pct}%</b> • Ваш кэшбэк: <b>${p.cashback_pct}%</b> • Заказов: <b>${p.referred_orders_count || 0}</b>
-          </div>
-          ${Number(p.balance_rub || 0) > 0 ? `
-            <div style="margin-bottom:7px;">
-              <label style="font-size:0.73rem; color:#fde047; margin-bottom:3px;">Списать бонусы на текущий заказ (до 50% от сметы):</label>
-              <input type="number" id="useWalletBonusInput" min="0" max="${p.balance_rub}" placeholder="Например: ${Math.min(5000, p.balance_rub)}" style="margin-bottom:0; padding:6px; font-size:0.78rem;">
-            </div>
-          ` : ''}
-          ${txs ? `<div style="margin-top:6px;"><div style="font-size:0.71rem; color:#94a3b8; margin-bottom:3px;">Последние операции:</div>${txs}</div>` : ''}
-        `;
-      } catch (e) {
-        box.innerHTML = `<div style="color:#fca5a5;">Ошибка загрузки кошелька: ${e.message}</div>`;
-      }
-    }
-
-    async function activateInstallerWallet() {
-      const uid = getCurrentTelegramUserId() || 0;
-      const phone = (document.getElementById('contactPhone')?.value || '').trim();
-      const name = (document.getElementById('contactName')?.value || '').trim();
-      const res = await fetch('/api/referral/activate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: uid, phone: phone, name: name }),
-      });
-      const data = await res.json();
-      if (data.status === 'ok') {
-        await loadInstallerWalletProfile();
-      } else {
-        alert(data.message || 'Не удалось активировать кошелёк');
-      }
-    }
-
-    // Автоподстановка ?ref=<CODE> из URL
-    window.addEventListener('DOMContentLoaded', () => {
-      try {
-        const params = new URLSearchParams(window.location.search);
-        const refCode = (params.get('ref') || '').trim().toUpperCase();
-        const inp = document.getElementById('orderPromoCodeInput');
-        if (refCode && inp) {
-          inp.value = refCode;
-          applyOrderPromoCode();
-        }
-      } catch (e) {}
-    });
-
-    // =========================================================================
-    // АДМИН: ШАХМАТКА РЕЙСОВ, КОНТРОЛЬ МАРЖИ И ПАРТНЁРЫ
-    // =========================================================================
-    async function loadAdminDispatchBoard() {
-      const uid = getEffectiveAdminId();
-      const dateFrom = document.getElementById('admDispatchDateFrom')?.value || '';
-      const unBox = document.getElementById('admDispatchUnscheduledBox');
-      const daysBox = document.getElementById('admDispatchDaysBox');
-      if (!daysBox) return;
-      daysBox.innerHTML = '⏳ Загрузка диспетчерской шахматки...';
-      try {
-        const res = await fetch(`/api/admin/dispatch/board?user_id=${uid}&date_from=${encodeURIComponent(dateFrom)}&days=7`);
-        const data = await res.json();
-        const unsched = data.unscheduled || [];
-        if (unBox) {
-          if (unsched.length > 0) {
-            unBox.innerHTML = `
-              <div style="background:rgba(245,158,11,0.12); border:1px solid rgba(245,158,11,0.4); border-radius:8px; padding:8px;">
-                <div style="font-weight:700; color:#fde047; font-size:0.76rem; margin-bottom:4px;">⏳ Нераспределённые заказы (${unsched.length}):</div>
-                ${unsched.slice(0, 10).map(u => `
-                  <div onclick="document.getElementById('dispOrderIdInput').value='${u.order_id}';"
-                       style="display:flex; justify-content:space-between; padding:4px 6px; margin-bottom:3px; background:#0f172a; border-radius:6px; cursor:pointer; font-size:0.73rem;">
-                    <span><b>#${u.order_id}</b> ${u.client_name} • <span style="color:#93c5fd;">${u.highway_zone}</span></span>
-                    <span style="color:#4ade80;">Выбрать ➔</span>
-                  </div>
-                `).join('')}
-              </div>`;
-          } else {
-            unBox.innerHTML = '';
-          }
-        }
-
-        const days = data.days || [];
-        daysBox.innerHTML = days.map(d => {
-          const hintsHtml = (d.consolidation_hints || []).map(h =>
-            `<div style="background:rgba(34,197,94,0.16); color:#86efac; padding:4px 7px; border-radius:6px; margin-bottom:5px; font-weight:700; font-size:0.72rem;">${h}</div>`
-          ).join('');
-          const slotsHtml = (d.slots || []).length > 0
-            ? d.slots.map(s => `
-                <div style="background:#0f172a; border-left:3px solid #38bdf8; padding:6px 8px; border-radius:6px; margin-bottom:4px;">
-                  <div style="display:flex; justify-content:space-between; font-weight:700;">
-                    <span>#${s.order_id} • ${s.client_name}</span>
-                    <span style="color:#38bdf8;">${s.time_slot}</span>
-                  </div>
-                  <div style="color:#94a3b8; font-size:0.71rem;">
-                    🧭 ${s.highway_zone}${s.vehicle_or_crew ? ' • 🚛 ' + s.vehicle_or_crew : ''}${s.trip_group ? ' [' + s.trip_group + ']' : ''}
-                  </div>
-                </div>`).join('')
-            : '<div style="color:#64748b; font-size:0.72rem;">Рейсов пока нет</div>';
-          return `
-            <div style="background:#17212b; border:1px solid rgba(255,255,255,0.08); border-radius:8px; padding:8px; margin-bottom:7px;">
-              <div style="font-weight:800; color:#f8fafc; margin-bottom:5px;">📅 ${d.date} (${d.weekday}) — рейсов: ${(d.slots || []).length}</div>
-              ${hintsHtml}
-              ${slotsHtml}
-            </div>`;
-        }).join('');
-      } catch (e) {
-        daysBox.innerHTML = `<div style="color:#fca5a5;">Ошибка: ${e.message}</div>`;
-      }
-    }
-
-    async function saveDispatchSlotFromForm() {
-      const uid = getEffectiveAdminId();
-      const oid = (document.getElementById('dispOrderIdInput')?.value || '').trim();
-      const sDate = (document.getElementById('dispDateInput')?.value || '').trim();
-      if (!oid || !sDate) {
-        alert('Укажите номер заказа и дату выезда');
-        return;
-      }
-      const res = await fetch('/api/admin/dispatch/assign', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: uid,
-          order_id: oid,
-          scheduled_date: sDate,
-          time_slot: document.getElementById('dispTimeSlotInput')?.value || '09:00-13:00',
-          vehicle_or_crew: document.getElementById('dispCrewInput')?.value || '',
-          trip_group: document.getElementById('dispTripGroupInput')?.value || '',
-        }),
-      });
-      const data = await res.json();
-      if (data.status === 'ok') {
-        document.getElementById('dispOrderIdInput').value = '';
-        loadAdminDispatchBoard();
-      } else {
-        alert(data.message || 'Ошибка назначения рейса');
-      }
-    }
-
-    async function loadAdminMarginReport() {
-      const uid = getEffectiveAdminId();
-      const box = document.getElementById('admMarginReportBox');
-      if (!box) return;
-      box.innerHTML = '⏳ Анализируем себестоимость и маржу...';
-      try {
-        const res = await fetch(`/api/admin/margins?user_id=${uid}`);
-        const data = await res.json();
-        const items = data.items || [];
-        if (!items.length) {
-          box.innerHTML = '<div style="color:#94a3b8; padding:6px 0;">Себестоимость ещё не заполнена. Скачайте прайс Excel (.xlsx) и заполните столбец <code>cost_price</code>.</div>';
-          return;
-        }
-        const summary = `<div style="margin-bottom:6px; font-weight:700;">Позиций с себестоимостью: ${data.tracked_count} • Ниже порога (${data.min_margin_pct}%): <span style="color:${data.low_margin_count > 0 ? '#f87171' : '#4ade80'};">${data.low_margin_count}</span></div>`;
-        box.innerHTML = summary + items.map(it => `
-          <div style="display:flex; justify-content:space-between; padding:5px 7px; margin-bottom:4px; border-radius:6px; background:${it.is_low ? 'rgba(239,68,68,0.16)' : '#0f172a'}; border:1px solid ${it.is_low ? 'rgba(239,68,68,0.45)' : 'rgba(255,255,255,0.06)'};">
-            <span>${it.name}</span>
-            <b style="color:${it.is_low ? '#fca5a5' : '#4ade80'}; white-space:nowrap;">${it.margin_pct}% (${Number(it.margin_rub).toLocaleString('ru-RU')} ₽)</b>
-          </div>
-        `).join('');
-      } catch (e) {
-        box.innerHTML = `<div style="color:#fca5a5;">Ошибка: ${e.message}</div>`;
-      }
-    }
-
-    async function loadAdminReferralsList() {
-      const uid = getEffectiveAdminId();
-      const box = document.getElementById('admReferralsListBox');
-      if (!box) return;
-      try {
-        const res = await fetch(`/api/admin/referrals?user_id=${uid}`);
-        const data = await res.json();
-        const partners = data.partners || [];
-        if (!partners.length) {
-          box.innerHTML = '<div style="color:#94a3b8; padding:4px 0;">Партнёров пока нет.</div>';
-          return;
-        }
-        box.innerHTML = partners.map(p => `
-          <div style="background:#0f172a; border:1px solid rgba(255,255,255,0.08); border-radius:7px; padding:6px 8px; margin-bottom:5px;">
-            <div style="display:flex; justify-content:space-between; font-weight:700;">
-              <span>${p.partner_name} (<code style="color:#fde047;">${p.promo_code}</code>)</span>
-              <span style="color:#4ade80;">${Number(p.balance_rub || 0).toLocaleString('ru-RU')} ₽</span>
-            </div>
-            <div style="font-size:0.7rem; color:#94a3b8;">ID: ${p.partner_id} • Кэшбэк: ${p.cashback_pct}% • Накоплено: ${Number(p.total_earned_rub || 0).toLocaleString('ru-RU')} ₽</div>
-          </div>
-        `).join('');
-      } catch (e) {
-        box.innerHTML = `<div style="color:#fca5a5;">Ошибка: ${e.message}</div>`;
-      }
-    }
-
-    async function saveAdminReferralPartner() {
-      const uid = getEffectiveAdminId();
-      const pid = (document.getElementById('admRefPartnerId')?.value || '').trim();
-      if (!pid) {
-        alert('Укажите ID партнёра');
-        return;
-      }
-      const res = await fetch('/api/admin/referrals/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: uid,
-          partner_id: pid,
-          promo_code: (document.getElementById('admRefPromoCode')?.value || '').trim(),
-          partner_name: (document.getElementById('admRefPartnerName')?.value || '').trim(),
-          cashback_pct: parseFloat(document.getElementById('admRefCashbackPct')?.value || '5') || 5,
-          adjust_balance_rub: parseFloat(document.getElementById('admRefAdjustRub')?.value || '0') || 0,
-        }),
-      });
-      const data = await res.json();
-      if (data.status === 'ok') {
-        document.getElementById('admRefAdjustRub').value = '';
-        loadAdminReferralsList();
-      } else {
-        alert(data.message || 'Ошибка сохранения партнёра');
-      }
     }

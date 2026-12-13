@@ -1,0 +1,1372 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta name="theme-color" content="#090A0D">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="manifest" href="/manifest.json">
+  <title>Кабинет сотрудника — МИШКА</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    :root {
+      --bg: #090A0D;
+      --surface: #14161B;
+      --surface-2: #1C1F26;
+      --glass: rgba(20, 22, 27, 0.82);
+      --border: rgba(255, 255, 255, 0.08);
+      --border-strong: rgba(255, 255, 255, 0.14);
+      --accent: #0A84FF;
+      --accent-hover: #0071E3;
+      --text: #F5F5F7;
+      --text-secondary: #98989F;
+      --text-muted: #636366;
+      --success: #30D158;
+      --warning: #FF9F0A;
+      --danger: #FF453A;
+      --radius-card: 20px;
+      --radius-control: 13px;
+      --radius-pill: 999px;
+      --ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+      font-size: 15px;
+      line-height: 1.45;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      padding: calc(env(safe-area-inset-top, 0px) + 70px) 16px calc(env(safe-area-inset-bottom, 0px) + 36px);
+    }
+
+    .tabular { font-variant-numeric: tabular-nums; }
+
+    .top-header {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      z-index: 60;
+      padding: calc(env(safe-area-inset-top, 0px) + 10px) 16px 10px;
+      background: var(--glass);
+      backdrop-filter: blur(20px) saturate(160%);
+      -webkit-backdrop-filter: blur(20px) saturate(160%);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .top-header-inner {
+      max-width: 600px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand { display: flex; align-items: center; gap: 9px; min-width: 0; }
+    .brand-dot {
+      width: 9px; height: 9px; border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 12px rgba(10, 132, 255, 0.7);
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 1rem; font-weight: 700; letter-spacing: -0.02em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .role-pill {
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      font-size: 0.74rem;
+      font-weight: 600;
+      background: rgba(10, 132, 255, 0.16);
+      color: #60A5FA;
+      border: 1px solid rgba(10, 132, 255, 0.3);
+      white-space: nowrap;
+    }
+    .role-pill.warehouse { background: rgba(48, 209, 88, 0.14); color: var(--success); border-color: rgba(48, 209, 88, 0.32); }
+    .role-pill.foreman { background: rgba(255, 159, 10, 0.14); color: var(--warning); border-color: rgba(255, 159, 10, 0.35); }
+    .role-pill.admin { background: rgba(10, 132, 255, 0.16); color: #60A5FA; border-color: rgba(10, 132, 255, 0.35); }
+
+    .shell { max-width: 600px; margin: 0 auto; width: 100%; }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-card);
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+
+    .sub-box {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+
+    .eyebrow {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+      margin-bottom: 4px;
+      display: block;
+    }
+
+    h2, h3 { margin: 0 0 10px; letter-spacing: -0.02em; font-weight: 700; }
+
+    label {
+      display: block;
+      font-size: 0.78rem;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-bottom: 5px;
+    }
+
+    input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="file"], select, textarea {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 12px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.9rem;
+      margin-bottom: 10px;
+      outline: none;
+      transition: border-color 0.2s var(--ease);
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+    .seg-bar {
+      display: grid;
+      gap: 6px;
+      padding: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-pill);
+      margin-bottom: 14px;
+    }
+    .seg-btn {
+      min-height: 40px;
+      padding: 8px 10px;
+      border-radius: var(--radius-pill);
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s var(--ease);
+    }
+    .seg-btn.active { background: var(--accent); color: #FFFFFF; box-shadow: 0 4px 14px rgba(10, 132, 255, 0.35); }
+    .seg-btn:active { transform: scale(0.97); }
+
+    .btn-primary {
+      width: 100%;
+      min-height: 44px;
+      padding: 10px 16px;
+      border-radius: var(--radius-control);
+      border: none;
+      background: var(--accent);
+      color: #FFFFFF;
+      font-family: inherit;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.2s var(--ease);
+    }
+    .btn-primary:active { transform: scale(0.98); }
+
+    .btn-success { background: var(--success); color: #090A0D; }
+    .btn-warning { background: var(--warning); color: #090A0D; }
+    .btn-danger { background: rgba(255, 69, 58, 0.16); color: var(--danger); border: 1px solid rgba(255, 69, 58, 0.35); }
+
+    .btn-secondary {
+      width: 100%;
+      min-height: 42px;
+      padding: 9px 12px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 0.82rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: all 0.2s var(--ease);
+    }
+    .btn-secondary:active { transform: scale(0.98); }
+
+    .order-row {
+      padding: 12px 14px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      margin-bottom: 8px;
+      cursor: pointer;
+      transition: all 0.2s var(--ease);
+    }
+    .order-row:active { transform: scale(0.99); }
+    .order-row.selected {
+      border-color: var(--accent);
+      background: rgba(10, 132, 255, 0.1);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: var(--radius-pill);
+      font-size: 0.72rem;
+      font-weight: 600;
+    }
+    .badge-active { background: rgba(10, 132, 255, 0.18); color: #60A5FA; }
+    .badge-done { background: rgba(48, 209, 88, 0.16); color: var(--success); }
+    .badge-warn { background: rgba(255, 159, 10, 0.16); color: var(--warning); }
+    .badge-err { background: rgba(255, 69, 58, 0.16); color: var(--danger); }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 0;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      margin: 0;
+      color: var(--text);
+      font-size: 0.85rem;
+    }
+    .check-row:last-child { border-bottom: none; }
+    .check-row input[type="checkbox"] {
+      width: 22px; height: 22px; min-height: 22px; margin: 0; padding: 0;
+      accent-color: var(--success); flex-shrink: 0;
+    }
+
+    .kv-line {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 5px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.82rem;
+    }
+    .kv-line:last-child { border-bottom: none; }
+
+    .cash-banner {
+      background: rgba(255, 159, 10, 0.1);
+      border: 1px solid rgba(255, 159, 10, 0.35);
+      border-radius: 12px;
+      padding: 11px 12px;
+      font-size: 0.86rem;
+      font-weight: 700;
+      color: var(--warning);
+      margin-bottom: 10px;
+    }
+
+    .photo-chip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.78rem;
+      margin-bottom: 6px;
+    }
+
+    .code-box {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: #0D1017;
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 0.82rem;
+      color: #93C5FD;
+      word-break: break-all;
+      margin: 8px 0;
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <header class="top-header">
+    <div class="top-header-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-title" id="headerTitle">Кабинет МИШКА</span>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span class="role-pill hidden" id="headerRolePill"></span>
+        <button type="button" id="btnLogout" class="btn-secondary hidden" style="width:auto; min-height:34px; padding:4px 10px; font-size:0.74rem;" onclick="logoutStaff()">Выйти</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- ЗАГРУЗКА -->
+    <div id="loadingCard" class="card" style="text-align:center; padding:28px 16px;">
+      <div style="font-size:0.92rem; color:var(--text-secondary);">Проверка доступа по Telegram ID…</div>
+    </div>
+
+    <!-- ЭКРАН НЕТ ДОСТУПА / ВХОД ПО EMAIL+ПАРОЛЮ -->
+    <div id="authCard" class="card hidden">
+      <span class="eyebrow">Доступ сотрудников</span>
+      <h2>Рабочий кабинет «МИШКА»</h2>
+
+      <div id="tgIdInfoBox" class="sub-box hidden">
+        <div style="font-size:0.84rem; color:var(--text); margin-bottom:6px;">
+          Ваш Telegram ID ещё не добавлен в список сотрудников.
+        </div>
+        <div class="code-box tabular" id="myTgIdValue">—</div>
+        <button type="button" class="btn-secondary" onclick="copyMyTgId()">Скопировать мой Telegram ID</button>
+        <div style="font-size:0.75rem; color:var(--text-secondary); margin-top:8px; line-height:1.4;">
+          Отправьте этот ID владельцу компании — после добавления в Render Environment кабинет откроется автоматически.
+        </div>
+      </div>
+
+      <div class="sub-box" style="margin-bottom:0;">
+        <div style="font-size:0.84rem; font-weight:600; margin-bottom:8px;">Или войдите по Email и паролю (Android / ПК)</div>
+        <label>Email или логин</label>
+        <input type="text" id="loginEmail" placeholder="sklad1@mishka.ru или email">
+        <label>Пароль</label>
+        <input type="password" id="loginPassword" placeholder="Пароль" onkeydown="if(event.key==='Enter'){event.preventDefault();loginWithPassword();}">
+        <div id="loginErr" style="color:var(--danger); font-size:0.8rem; margin-bottom:8px; display:none;"></div>
+        <button type="button" class="btn-primary" onclick="loginWithPassword()">Войти в кабинет</button>
+      </div>
+    </div>
+
+    <!-- ==================== КАБИНЕТ СКЛАДА (WAREHOUSE) ==================== -->
+    <div id="viewWarehouse" class="hidden">
+      <div class="seg-bar" style="grid-template-columns:1fr 1fr;">
+        <button type="button" class="seg-btn active" id="whTabOrders" onclick="switchWarehouseTab('orders')">Заказы на сборку</button>
+        <button type="button" class="seg-btn" id="whTabStock" onclick="switchWarehouseTab('stock')">Остатки склада</button>
+      </div>
+
+      <div id="whOrdersSec">
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 style="margin:0;">Очередь комплектации</h3>
+            <button type="button" class="btn-secondary" style="width:auto; min-height:36px; padding:4px 12px;" onclick="loadWarehouseOrders()">↻ Обновить</button>
+          </div>
+          <input type="text" id="whSearchInput" placeholder="Поиск по № заказа, клиенту, адресу..." oninput="renderWarehouseOrders()">
+          <div id="whOrdersList"></div>
+        </div>
+        <div id="whOrderDetail" class="card hidden"></div>
+      </div>
+
+      <div id="whStockSec" class="hidden">
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 style="margin:0;">Остатки на складе</h3>
+            <button type="button" class="btn-secondary" style="width:auto; min-height:36px; padding:4px 12px;" onclick="loadWarehouseStock()">↻</button>
+          </div>
+          <input type="text" id="whStockSearch" placeholder="Поиск товара по названию или коду..." oninput="renderWarehouseStock()">
+          <div id="whStockList"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== КАБИНЕТ БРИГАДИРА (FOREMAN) ==================== -->
+    <div id="viewForeman" class="hidden">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <div>
+            <span class="eyebrow">Мои задания</span>
+            <h3 style="margin:0;">Назначенные монтажи</h3>
+          </div>
+          <button type="button" class="btn-secondary" style="width:auto; min-height:36px; padding:4px 12px;" onclick="loadForemanOrders()">↻ Обновить</button>
+        </div>
+        <div id="fmOrdersList"></div>
+      </div>
+
+      <div id="fmCardDetail" class="card hidden"></div>
+    </div>
+
+    <!-- ==================== КАБИНЕТ АДМИНИСТРАТОРА (ADMIN) ==================== -->
+    <div id="viewAdmin" class="hidden">
+      <div style="margin-bottom:12px;">
+        <a href="/app" class="btn-primary" style="display:flex; align-items:center; justify-content:center; gap:8px; text-decoration:none;">
+          <span>＋ Создать новый заказ (как клиент)</span>
+        </a>
+      </div>
+      <div class="seg-bar" style="grid-template-columns:1fr 1fr 1fr;">
+        <button type="button" class="seg-btn active" id="admTabOrders" onclick="switchAdminTab('orders')">Заказы</button>
+        <button type="button" class="seg-btn" id="admTabRoles" onclick="switchAdminTab('roles')">Доступы TG</button>
+        <button type="button" class="seg-btn" id="admTabPartners" onclick="switchAdminTab('partners')">Партнёры</button>
+      </div>
+
+      <div id="admOrdersSec">
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 style="margin:0;">Заказы и монтажные карточки</h3>
+            <button type="button" class="btn-secondary" style="width:auto; min-height:36px; padding:4px 12px;" onclick="loadAdminWorkspace()">↻</button>
+          </div>
+          <input type="text" id="admOrdersSearch" placeholder="Поиск по № заказа, клиенту, телефону, адресу..." oninput="renderAdminOrders()">
+          <div id="admOrdersList" style="max-height:280px; overflow-y:auto;"></div>
+        </div>
+        <div id="admCardDetail" class="card hidden"></div>
+      </div>
+
+      <div id="admRolesSec" class="hidden">
+        <div class="card">
+          <span class="eyebrow">Render Environment</span>
+          <h3>Доступы по Telegram ID</h3>
+          <div id="admEnvRolesBox"></div>
+          <div class="sub-box" style="margin-top:10px; margin-bottom:0;">
+            <div style="font-size:0.8rem; font-weight:600; margin-bottom:6px;">Как добавить сотрудника на Render:</div>
+            <div style="font-size:0.78rem; color:var(--text-secondary); line-height:1.5;">
+              1. Попросите сотрудника отправить боту команду <code>/myid</code> и переслать вам числовой ID.<br>
+              2. В Render → <b>Environment</b> добавьте или обновите переменные:<br>
+              • <code>WAREHOUSE_TG_IDS</code> = <code>840231919:Кладовщик 1,840231920:Кладовщик 2</code><br>
+              • <code>FOREMAN_TG_IDS</code> = <code>111222333:Иван,444555666:Сергей</code><br>
+              3. После перезапуска сотрудник нажимает <code>/start</code> или <code>/staff</code> и сразу попадает в свой кабинет.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="admPartnersSec" class="hidden">
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <h3 style="margin:0;">B2B-партнёры (модерация)</h3>
+            <button type="button" class="btn-secondary" style="width:auto; min-height:36px; padding:4px 12px;" onclick="loadAdminPartners()">↻</button>
+          </div>
+          <div id="admPartnersList"></div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const PHOTO_STAGES = [
+      { key: 'stage_1', label: '1. До начала работ' },
+      { key: 'stage_2', label: '2. Подготовка объекта' },
+      { key: 'stage_3', label: '3. Установка кессона' },
+      { key: 'stage_4', label: '4. Монтаж оборудования и подключение' },
+      { key: 'stage_5', label: '5. Готовый результат' },
+    ];
+
+    let currentActor = null;
+    let whOrders = [];
+    let whStock = [];
+    let whSelectedOrderId = '';
+    let fmOrders = [];
+    let fmSelectedOrderId = '';
+    let admOrders = [];
+    let admForemen = [];
+    let admSelectedOrderId = '';
+
+    function haptic(kind = 'select') {
+      try {
+        const hf = window.Telegram?.WebApp?.HapticFeedback;
+        if (!hf) return;
+        if (kind === 'light') hf.impactOccurred('light');
+        else hf.selectionChanged();
+      } catch (e) {}
+    }
+
+    function initTelegramTheme() {
+      try {
+        const tg = window.Telegram?.WebApp;
+        if (!tg) return;
+        tg.ready?.();
+        tg.expand?.();
+        tg.setHeaderColor?.('#090A0D');
+        tg.setBackgroundColor?.('#090A0D');
+      } catch (e) {}
+    }
+
+    function authHeaders(extra = {}) {
+      const h = { ...extra };
+      const initData = window.Telegram?.WebApp?.initData || '';
+      if (initData) h['X-Telegram-Init-Data'] = initData;
+      try {
+        const tok = localStorage.getItem('mishka_auth_token') || '';
+        if (tok) h['Authorization'] = 'Bearer ' + tok;
+      } catch (e) {}
+      return h;
+    }
+
+    function esc(s) {
+      return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function statusBadge(st) {
+      const s = String(st || 'active').toLowerCase();
+      if (s === 'paid') return '<span class="badge badge-done">Оплачен</span>';
+      if (s === 'completed') return '<span class="badge badge-done">Собран</span>';
+      if (s === 'cancelled') return '<span class="badge badge-err">Отменён</span>';
+      return '<span class="badge badge-active">В работе</span>';
+    }
+
+    async function bootstrapCabinet() {
+      initTelegramTheme();
+      const loadCard = document.getElementById('loadingCard');
+      const authCard = document.getElementById('authCard');
+
+      try {
+        const res = await fetch('/api/auth/me', { headers: authHeaders() });
+        const resp = await res.json();
+        if (res.ok && resp.status === 'ok' && resp.data) {
+          const role = String(resp.data.role || 'partner').toLowerCase();
+          if (['admin', 'warehouse', 'foreman'].includes(role)) {
+            currentActor = resp.data;
+            loadCard.classList.add('hidden');
+            authCard.classList.add('hidden');
+            enterRoleWorkspace(role);
+            return;
+          }
+        }
+      } catch (e) {}
+
+      loadCard.classList.add('hidden');
+      authCard.classList.remove('hidden');
+      const tgUser = window.Telegram?.WebApp?.initDataUnsafe?.user;
+      if (tgUser && tgUser.id) {
+        document.getElementById('tgIdInfoBox').classList.remove('hidden');
+        document.getElementById('myTgIdValue').innerText = String(tgUser.id);
+      }
+    }
+
+    function copyMyTgId() {
+      const v = document.getElementById('myTgIdValue')?.innerText || '';
+      if (!v) return;
+      navigator.clipboard?.writeText(v).then(() => {
+        haptic('light');
+        alert('Telegram ID скопирован: ' + v);
+      }).catch(() => alert('Ваш ID: ' + v));
+    }
+
+    async function loginWithPassword() {
+      const email = (document.getElementById('loginEmail')?.value || '').trim();
+      const password = (document.getElementById('loginPassword')?.value || '').trim();
+      const errEl = document.getElementById('loginErr');
+      errEl.style.display = 'none';
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password })
+        });
+        const resp = await res.json();
+        if (!res.ok || resp.status !== 'ok' || !resp.data) {
+          errEl.innerText = resp.message || 'Ошибка входа';
+          errEl.style.display = 'block';
+          return;
+        }
+        const role = String(resp.data.role || '').toLowerCase();
+        if (!['admin', 'warehouse', 'foreman'].includes(role)) {
+          errEl.innerText = 'Этот аккаунт не является сотрудником (склад / бригадир / администратор).';
+          errEl.style.display = 'block';
+          return;
+        }
+        if (resp.data.token) {
+          try { localStorage.setItem('mishka_auth_token', resp.data.token); } catch (e) {}
+        }
+        currentActor = resp.data;
+        document.getElementById('authCard').classList.add('hidden');
+        enterRoleWorkspace(role);
+      } catch (e) {
+        errEl.innerText = 'Ошибка сети: ' + e.message;
+        errEl.style.display = 'block';
+      }
+    }
+
+    async function logoutStaff() {
+      try {
+        await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders() });
+        localStorage.removeItem('mishka_auth_token');
+      } catch (e) {}
+      location.reload();
+    }
+
+    function enterRoleWorkspace(role) {
+      const pill = document.getElementById('headerRolePill');
+      const title = document.getElementById('headerTitle');
+      const roleLabels = { admin: 'Администратор', warehouse: 'Склад', foreman: 'Бригадир' };
+      pill.innerText = roleLabels[role] || role;
+      pill.className = 'role-pill ' + role;
+      title.innerText = currentActor?.name || ('Кабинет · ' + (roleLabels[role] || role));
+      if (!window.Telegram?.WebApp?.initData) {
+        document.getElementById('btnLogout').classList.remove('hidden');
+      }
+
+      document.getElementById('viewWarehouse').classList.toggle('hidden', role !== 'warehouse');
+      document.getElementById('viewForeman').classList.toggle('hidden', role !== 'foreman');
+      document.getElementById('viewAdmin').classList.toggle('hidden', role !== 'admin');
+
+      const urlOrder = new URLSearchParams(window.location.search).get('order') || '';
+      if (role === 'warehouse') {
+        loadWarehouseOrders(urlOrder);
+      } else if (role === 'foreman') {
+        loadForemanOrders(urlOrder);
+      } else if (role === 'admin') {
+        loadAdminWorkspace(urlOrder);
+      }
+    }
+
+    // =========================================================================
+    // WAREHOUSE VIEW (NO PRICES / NO TOTALS)
+    // =========================================================================
+    function switchWarehouseTab(tab) {
+      haptic('select');
+      document.getElementById('whTabOrders').classList.toggle('active', tab === 'orders');
+      document.getElementById('whTabStock').classList.toggle('active', tab === 'stock');
+      document.getElementById('whOrdersSec').classList.toggle('hidden', tab !== 'orders');
+      document.getElementById('whStockSec').classList.toggle('hidden', tab !== 'stock');
+      if (tab === 'stock') loadWarehouseStock();
+    }
+
+    async function loadWarehouseOrders(autoOpenId = '') {
+      const box = document.getElementById('whOrdersList');
+      box.innerHTML = '<div style="color:var(--text-secondary); font-size:0.82rem;">Загрузка очереди…</div>';
+      try {
+        const res = await fetch('/api/ios/orders', { headers: authHeaders() });
+        const resp = await res.json();
+        if (!res.ok || resp.status !== 'ok') {
+          box.innerHTML = `<div style="color:var(--danger);">${esc(resp.message || 'Ошибка загрузки')}</div>`;
+          return;
+        }
+        whOrders = Array.isArray(resp.data) ? resp.data : [];
+        renderWarehouseOrders();
+        const openId = autoOpenId || whSelectedOrderId;
+        if (openId && whOrders.some(o => String(o.id) === String(openId))) {
+          openWarehouseOrder(openId);
+        }
+      } catch (e) {
+        box.innerHTML = `<div style="color:var(--danger);">${esc(e.message)}</div>`;
+      }
+    }
+
+    function renderWarehouseOrders() {
+      const box = document.getElementById('whOrdersList');
+      const q = (document.getElementById('whSearchInput')?.value || '').trim().toLowerCase();
+      const rows = whOrders.filter(o => {
+        if (!q) return true;
+        return `${o.id} ${o.clientName || ''} ${o.deliveryAddress || ''} ${o.deliveryInfo || ''}`.toLowerCase().includes(q);
+      });
+      if (!rows.length) {
+        box.innerHTML = '<div style="color:var(--text-secondary); text-align:center; padding:12px;">Заказов нет</div>';
+        return;
+      }
+      box.innerHTML = rows.map(o => {
+        const goods = (o.items || []).filter(it => !it.isWork && it.category !== 'delivery' && it.category !== 'bonus');
+        const colCnt = goods.filter(it => it.isCollected).length;
+        const sel = String(o.id) === String(whSelectedOrderId) ? ' selected' : '';
+        return `<div class="order-row${sel}" onclick="openWarehouseOrder('${esc(o.id)}')">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <b>#${esc(o.id)} · ${esc(o.clientName || 'Заказчик')}</b>
+            ${statusBadge(o.internalStatus)}
+          </div>
+          <div class="tabular" style="font-size:0.76rem; color:var(--text-secondary); margin-top:4px;">
+            Собрано: ${colCnt} / ${goods.length} поз. · ${esc(o.deliveryType || '')} · ${esc(o.deliveryAddress || o.deliveryInfo || '')}
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    function openWarehouseOrder(orderId) {
+      whSelectedOrderId = orderId;
+      renderWarehouseOrders();
+      const ord = whOrders.find(o => String(o.id) === String(orderId));
+      const box = document.getElementById('whOrderDetail');
+      if (!ord) { box.classList.add('hidden'); return; }
+      box.classList.remove('hidden');
+
+      const items = ord.items || [];
+      const goodsRows = items.map((it, idx) => ({ it, idx }))
+        .filter(x => !x.it.isWork && x.it.category !== 'delivery' && x.it.category !== 'bonus');
+      const allCollected = goodsRows.length > 0 && goodsRows.every(x => x.it.isCollected);
+
+      box.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h3 style="margin:0;">Комплектация #${esc(ord.id)}</h3>
+          ${statusBadge(ord.internalStatus)}
+        </div>
+        <div class="sub-box" style="font-size:0.82rem;">
+          <div><b>Клиент:</b> ${esc(ord.clientName || '—')} · ${esc(ord.phone || '')}</div>
+          <div><b>Получение:</b> ${esc(ord.deliveryType || '—')}</div>
+          <div><b>Адрес / время:</b> ${esc(ord.deliveryAddress || ord.deliveryInfo || '—')}</div>
+        </div>
+        ${!ord.warehouseConfirmed
+          ? `<button type="button" class="btn-primary" style="margin-bottom:10px;" onclick="whConfirmOrder('${esc(ord.id)}')">Подтвердить заказ на складе (резерв)</button>`
+          : `<div class="grid-2" style="margin-bottom:10px;">
+               <button type="button" class="btn-secondary" onclick="whCollectAll('${esc(ord.id)}')">Отметить всё</button>
+               <button type="button" class="btn-primary btn-success" ${allCollected ? '' : 'style="opacity:0.65;"'} onclick="whMarkCompleted('${esc(ord.id)}')">Заказ собран</button>
+             </div>`}
+        <div class="sub-box" style="margin-bottom:0;">
+          ${goodsRows.map(({ it, idx }) => `
+            <label class="check-row">
+              <input type="checkbox" ${it.isCollected ? 'checked' : ''} onchange="whToggleItem('${esc(ord.id)}', ${idx}, this.checked)">
+              <span style="flex:1; ${it.isCollected ? 'text-decoration:line-through; color:var(--text-secondary);' : ''}">
+                ${esc(it.name)} <b class="tabular">(${it.qty} ${esc(it.unit || 'шт')})</b>
+              </span>
+            </label>
+          `).join('') || '<div style="color:var(--text-secondary);">Товарных позиций нет</div>'}
+        </div>
+      `;
+      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+
+    async function whConfirmOrder(orderId) {
+      const res = await fetch('/api/admin/confirm_warehouse', {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ order_id: orderId })
+      });
+      const resp = await res.json();
+      if (res.ok && resp.status === 'ok') { haptic('light'); loadWarehouseOrders(orderId); }
+      else alert(resp.message || 'Ошибка');
+    }
+
+    async function whToggleItem(orderId, idx, checked) {
+      const res = await fetch('/api/admin/toggle_item', {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ order_id: orderId, item_index: idx, is_collected: Boolean(checked) })
+      });
+      const resp = await res.json();
+      if (res.ok && resp.status === 'ok') { haptic('select'); loadWarehouseOrders(orderId); }
+      else { alert(resp.message || 'Ошибка'); loadWarehouseOrders(orderId); }
+    }
+
+    async function whCollectAll(orderId) {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/pickup_collect_all`, {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: '{}'
+      });
+      if (res.ok) { haptic('light'); loadWarehouseOrders(orderId); }
+    }
+
+    async function whMarkCompleted(orderId) {
+      const res = await fetch('/api/admin/update_order', {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ order_id: orderId, status: 'completed' })
+      });
+      const resp = await res.json();
+      if (res.ok && resp.status === 'ok') { haptic('light'); alert('Заказ отмечен как собранный'); loadWarehouseOrders(orderId); }
+      else alert(resp.message || 'Сначала отметьте все позиции');
+    }
+
+    async function loadWarehouseStock() {
+      const box = document.getElementById('whStockList');
+      box.innerHTML = '<div style="color:var(--text-secondary);">Загрузка остатков…</div>';
+      try {
+        const res = await fetch('/api/admin/stock', { headers: authHeaders() });
+        const resp = await res.json();
+        whStock = Array.isArray(resp.items) ? resp.items : [];
+        renderWarehouseStock();
+      } catch (e) {
+        box.innerHTML = `<div style="color:var(--danger);">${esc(e.message)}</div>`;
+      }
+    }
+
+    function renderWarehouseStock() {
+      const box = document.getElementById('whStockList');
+      const q = (document.getElementById('whStockSearch')?.value || '').trim().toLowerCase();
+      const rows = whStock.filter(it => !q || `${it.name} ${it.sku}`.toLowerCase().includes(q));
+      if (!rows.length) {
+        box.innerHTML = '<div style="color:var(--text-secondary); text-align:center; padding:12px;">Ничего не найдено</div>';
+        return;
+      }
+      box.innerHTML = rows.slice(0, 80).map(it => {
+        const avail = Number(it.available_qty ?? ((it.stock_qty || 0) - (it.reserved_qty || 0)));
+        const low = (it.min_stock || 0) > 0 && avail <= it.min_stock;
+        return `<div class="kv-line">
+          <div style="min-width:0; flex:1;">
+            <div style="color:var(--text);">${esc(it.name)}</div>
+            <div style="font-size:0.72rem; color:var(--text-secondary);">Код: ${esc(it.sku)} · Резерв: ${it.reserved_qty || 0}</div>
+          </div>
+          <div class="tabular" style="font-weight:700; white-space:nowrap; color:${low ? 'var(--danger)' : 'var(--success)'};">${avail} шт</div>
+        </div>`;
+      }).join('');
+    }
+
+    // =========================================================================
+    // FOREMAN VIEW (ONLY ASSIGNED JOBS, CLEAN COMPLETENESS CARD)
+    // =========================================================================
+    async function loadForemanOrders(autoOpenId = '') {
+      const box = document.getElementById('fmOrdersList');
+      box.innerHTML = '<div style="color:var(--text-secondary); font-size:0.82rem;">Загрузка назначенных монтажей…</div>';
+      try {
+        const res = await fetch('/api/ios/orders', { headers: authHeaders() });
+        const resp = await res.json();
+        if (!res.ok || resp.status !== 'ok') {
+          box.innerHTML = `<div style="color:var(--danger);">${esc(resp.message || 'Ошибка')}</div>`;
+          return;
+        }
+        fmOrders = Array.isArray(resp.data) ? resp.data : [];
+        if (!fmOrders.length) {
+          box.innerHTML = '<div style="color:var(--text-secondary); text-align:center; padding:16px;">На вас пока не назначено монтажных заданий.</div>';
+          return;
+        }
+        box.innerHTML = fmOrders.map(o => {
+          const sel = String(o.id) === String(fmSelectedOrderId) ? ' selected' : '';
+          return `<div class="order-row${sel}" onclick="openForemanCard('${esc(o.id)}')">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+              <b>#${esc(o.id)} · ${esc(o.clientName || 'Клиент')}</b>
+              ${statusBadge(o.internalStatus)}
+            </div>
+            <div style="font-size:0.78rem; color:var(--text-secondary); margin-top:4px;">${esc(o.deliveryAddress || o.deliveryInfo || '—')}</div>
+            <div class="tabular" style="font-size:0.78rem; color:var(--warning); font-weight:600; margin-top:4px;">
+              К получению: ${esc(o.amountToCollectText || '—')}
+            </div>
+          </div>`;
+        }).join('');
+        const openId = autoOpenId || fmSelectedOrderId || fmOrders[0].id;
+        if (openId && fmOrders.some(o => String(o.id) === String(openId))) {
+          openForemanCard(openId);
+        }
+      } catch (e) {
+        box.innerHTML = `<div style="color:var(--danger);">${esc(e.message)}</div>`;
+      }
+    }
+
+    async function openForemanCard(orderId) {
+      fmSelectedOrderId = orderId;
+      const box = document.getElementById('fmCardDetail');
+      box.classList.remove('hidden');
+      box.innerHTML = '<div style="color:var(--text-secondary);">Загрузка монтажной карточки…</div>';
+      try {
+        const [rCard, rPhotos] = await Promise.all([
+          fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/mounting_card`, { headers: authHeaders() }),
+          fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/photos`, { headers: authHeaders() })
+        ]);
+        const dCard = await rCard.json();
+        const dPhotos = await rPhotos.json().catch(() => ({ data: [] }));
+        if (!rCard.ok || dCard.status !== 'ok') {
+          box.innerHTML = `<div style="color:var(--danger);">${esc(dCard.message || 'Нет доступа')}</div>`;
+          return;
+        }
+        renderForemanCard(dCard.data, Array.isArray(dPhotos.data) ? dPhotos.data : []);
+      } catch (e) {
+        box.innerHTML = `<div style="color:var(--danger);">${esc(e.message)}</div>`;
+      }
+    }
+
+    function renderForemanCard(c, photos) {
+      const box = document.getElementById('fmCardDetail');
+      const mats = c.materials || [];
+      const wrks = c.works || [];
+      const cashReports = c.cash_reports || [];
+      const navUrl = `https://yandex.ru/navi?text=${encodeURIComponent(c.address || '')}`;
+
+      const photoStageSummary = PHOTO_STAGES.map(st => {
+        const cnt = photos.filter(p => p.stage === st.key).length;
+        return `<div class="kv-line">
+          <span>${st.label}</span>
+          <span class="badge ${cnt > 0 ? 'badge-done' : 'badge-warn'} tabular">${cnt} фото</span>
+        </div>`;
+      }).join('');
+
+      box.innerHTML = `
+        <span class="eyebrow">Монтажная карточка</span>
+        <h3>Заказ #${esc(c.order_number)}</h3>
+
+        <div class="sub-box" style="font-size:0.84rem; line-height:1.55;">
+          <div><b>Адрес объекта:</b> ${esc(c.address || '—')}</div>
+          <div><b>Дата монтажа:</b> ${esc(c.mounting_date || '—')}</div>
+          <div><b>Клиент:</b> ${esc(c.client_name || '—')} · <a href="tel:${esc(c.client_phone)}" style="color:var(--accent);">${esc(c.client_phone || '—')}</a></div>
+          <div><b>B2B-партнёр:</b> ${esc(c.partner_name || '—')} · <a href="tel:${esc(c.partner_phone)}" style="color:var(--accent);">${esc(c.partner_phone || '—')}</a></div>
+          <a href="${navUrl}" target="_blank" class="btn-secondary" style="margin-top:8px; color:var(--accent);">Открыть объект в Яндекс.Навигаторе</a>
+        </div>
+
+        <div class="cash-banner tabular">
+          <div>Стоимость заказа: ${Number(c.total_sum || 0).toLocaleString('ru-RU')} ₽ · Предоплата: ${Number(c.prepayment || 0).toLocaleString('ru-RU')} ₽</div>
+          <div style="margin-top:4px;">Забрать бригадиру: ${esc(c.to_collect_text)} · Отдать в офис: ${esc(c.to_office_text)}</div>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:12px;">
+          <button type="button" class="btn-secondary" onclick="downloadCardFile('${esc(c.order_number)}', 'xlsx', 'foreman')">📊 Скачать Excel</button>
+          <button type="button" class="btn-secondary" onclick="downloadCardFile('${esc(c.order_number)}', 'pdf', 'foreman')">📄 Скачать PDF</button>
+        </div>
+
+        <div class="sub-box">
+          <div style="font-size:0.8rem; font-weight:700; color:#60A5FA; margin-bottom:6px;">1. МАТЕРИАЛЫ И ОБОРУДОВАНИЕ (${mats.length})</div>
+          ${mats.map((m, i) => `
+            <div class="kv-line">
+              <span style="min-width:0;">${i+1}. ${esc(m.name)}</span>
+              <b class="tabular" style="white-space:nowrap;">${m.qty} ${esc(m.unit)}</b>
+            </div>`).join('') || '<div style="color:var(--text-secondary);">—</div>'}
+        </div>
+
+        <div class="sub-box">
+          <div style="font-size:0.8rem; font-weight:700; color:var(--warning); margin-bottom:6px;">2. СОГЛАСОВАННЫЕ РАБОТЫ (${wrks.length})</div>
+          ${wrks.map((w, i) => `
+            <div class="kv-line">
+              <span style="min-width:0;">${i+1}. ${esc(w.name)}</span>
+              <b class="tabular" style="white-space:nowrap;">${w.qty} ${esc(w.unit)}</b>
+            </div>`).join('') || '<div style="color:var(--text-secondary);">—</div>'}
+        </div>
+
+        <div class="sub-box">
+          <div style="font-size:0.82rem; font-weight:700; margin-bottom:8px;">Фиксация получения наличных</div>
+          <div class="grid-2">
+            <input type="number" id="fmCashAmount" placeholder="Сумма, ₽" step="any" style="margin-bottom:8px;">
+            <input type="text" id="fmCashComment" placeholder="Комментарий" style="margin-bottom:8px;">
+          </div>
+          <button type="button" class="btn-primary btn-warning" onclick="submitForemanCash('${esc(c.order_number)}')">Отправить отчёт о наличных</button>
+          ${cashReports.length ? `<div style="margin-top:8px;">${cashReports.map(r => `
+            <div class="kv-line tabular">
+              <span>${Number(r.amount).toLocaleString('ru-RU')} ₽ · ${esc(r.comment || r.created_at)}</span>
+              <span class="badge ${r.status === 'confirmed' ? 'badge-done' : 'badge-warn'}">${r.status === 'confirmed' ? 'Подтверждено' : 'На проверке'}</span>
+            </div>`).join('')}</div>` : ''}
+        </div>
+
+        <div class="sub-box" style="margin-bottom:0;">
+          <div style="font-size:0.82rem; font-weight:700; margin-bottom:8px;">Фотоотчёт монтажа (5 обязательных этапов)</div>
+          ${photoStageSummary}
+          <div style="margin-top:10px;">
+            <label>Этап фотоотчёта</label>
+            <select id="fmPhotoStage">
+              ${PHOTO_STAGES.map(st => `<option value="${st.key}">${st.label}</option>`).join('')}
+            </select>
+            <label>Выберите фото с телефона</label>
+            <input type="file" id="fmPhotoFile" accept="image/*" capture="environment">
+            <input type="text" id="fmPhotoComment" placeholder="Комментарий к фото (необязательно)">
+            <button type="button" class="btn-primary" onclick="uploadForemanPhoto('${esc(c.order_number)}')">Загрузить фото</button>
+          </div>
+        </div>
+      `;
+    }
+
+    async function submitForemanCash(orderId) {
+      const amount = parseFloat(document.getElementById('fmCashAmount')?.value || '0') || 0;
+      const comment = (document.getElementById('fmCashComment')?.value || '').trim();
+      if (amount <= 0) { alert('Введите сумму наличных'); return; }
+      const res = await fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/cash_report`, {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ amount, comment })
+      });
+      const resp = await res.json();
+      if (res.ok && resp.status === 'ok') {
+        haptic('light');
+        alert('Информация о наличных отправлена администратору');
+        openForemanCard(orderId);
+      } else {
+        alert(resp.message || 'Ошибка отправки');
+      }
+    }
+
+    async function uploadForemanPhoto(orderId) {
+      const inp = document.getElementById('fmPhotoFile');
+      const file = inp?.files?.[0];
+      if (!file) { alert('Выберите фотографию'); return; }
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('order_id', orderId);
+      fd.append('stage', document.getElementById('fmPhotoStage')?.value || 'stage_1');
+      fd.append('comment', (document.getElementById('fmPhotoComment')?.value || '').trim());
+      const res = await fetch('/api/v2/media/upload', { method: 'POST', headers: authHeaders(), body: fd });
+      const resp = await res.json();
+      if (res.ok && resp.status === 'ok') {
+        haptic('light');
+        alert('Фото загружено');
+        openForemanCard(orderId);
+      } else {
+        alert(resp.message || 'Ошибка загрузки фото');
+      }
+    }
+
+    // =========================================================================
+    // ADMIN VIEW (ORDERS, FOREMAN ASSIGN, PHOTOS, CASH CONFIRM, ENV ROLES, PARTNERS)
+    // =========================================================================
+    function switchAdminTab(tab) {
+      haptic('select');
+      ['orders', 'roles', 'partners'].forEach(k => {
+        const cap = k.charAt(0).toUpperCase() + k.slice(1);
+        document.getElementById('admTab' + cap).classList.toggle('active', k === tab);
+        document.getElementById('adm' + cap + 'Sec').classList.toggle('hidden', k !== tab);
+      });
+      if (tab === 'roles') loadAdminEnvRoles();
+      if (tab === 'partners') loadAdminPartners();
+    }
+
+    async function loadAdminWorkspace(autoOpenId = '') {
+      const box = document.getElementById('admOrdersList');
+      box.innerHTML = '<div style="color:var(--text-secondary);">Загрузка заказов…</div>';
+      try {
+        const [rOrds, rFm] = await Promise.all([
+          fetch('/api/ios/orders', { headers: authHeaders() }),
+          fetch('/api/v2/admin/foremen', { headers: authHeaders() }),
+        ]);
+        const dOrds = await rOrds.json();
+        const dFm = await rFm.json().catch(() => ({ data: [] }));
+        admOrders = Array.isArray(dOrds.data) ? dOrds.data : [];
+        admForemen = Array.isArray(dFm.data) ? dFm.data : [];
+        renderAdminOrders();
+        const openId = autoOpenId || admSelectedOrderId;
+        if (openId && admOrders.some(o => String(o.id) === String(openId))) {
+          openAdminCard(openId);
+        }
+      } catch (e) {
+        box.innerHTML = `<div style="color:var(--danger);">${esc(e.message)}</div>`;
+      }
+    }
+
+    function renderAdminOrders() {
+      const box = document.getElementById('admOrdersList');
+      const q = (document.getElementById('admOrdersSearch')?.value || '').trim().toLowerCase();
+      const rows = admOrders.filter(o => !q || `${o.id} ${o.clientName || ''} ${o.phone || ''} ${o.deliveryAddress || ''} ${o.assignedForemanName || ''}`.toLowerCase().includes(q));
+      if (!rows.length) {
+        box.innerHTML = '<div style="color:var(--text-secondary); text-align:center; padding:12px;">Заказов не найдено</div>';
+        return;
+      }
+      box.innerHTML = rows.slice(0, 50).map(o => {
+        const sel = String(o.id) === String(admSelectedOrderId) ? ' selected' : '';
+        const fmBadge = o.assignedForemanName ? ` · 👷 ${esc(o.assignedForemanName)}` : '';
+        return `<div class="order-row${sel}" onclick="openAdminCard('${esc(o.id)}')">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <b>#${esc(o.id)} · ${esc(o.clientName || 'Заказчик')}</b>
+            <span class="tabular" style="color:var(--success); font-weight:700;">${Number(o.totalSum || 0).toLocaleString('ru-RU')} ₽</span>
+          </div>
+          <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:3px;">
+            ${statusBadge(o.internalStatus)} ${esc(o.deliveryAddress || o.deliveryInfo || '')}${fmBadge}
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    async function openAdminCard(orderId) {
+      admSelectedOrderId = orderId;
+      renderAdminOrders();
+      const box = document.getElementById('admCardDetail');
+      box.classList.remove('hidden');
+      box.innerHTML = '<div style="color:var(--text-secondary);">Загрузка карточки…</div>';
+      try {
+        const [rCard, rPhotos] = await Promise.all([
+          fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/mounting_card`, { headers: authHeaders() }),
+          fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/photos`, { headers: authHeaders() }),
+        ]);
+        const dCard = await rCard.json();
+        const dPhotos = await rPhotos.json().catch(() => ({ data: [] }));
+        if (!rCard.ok || dCard.status !== 'ok') {
+          box.innerHTML = `<div style="color:var(--danger);">${esc(dCard.message || 'Ошибка')}</div>`;
+          return;
+        }
+        renderAdminCard(dCard.data, Array.isArray(dPhotos.data) ? dPhotos.data : []);
+      } catch (e) {
+        box.innerHTML = `<div style="color:var(--danger);">${esc(e.message)}</div>`;
+      }
+    }
+
+    function renderAdminCard(c, photos) {
+      const box = document.getElementById('admCardDetail');
+      const mats = c.materials || [];
+      const wrks = c.works || [];
+      const asm = c.assembly_items || [];
+      const cashReports = c.cash_reports || [];
+      const pmVal = c.payment_method || 'Наличные';
+
+      const fmOptions = ['<option value="">— Не назначен —</option>']
+        .concat(admForemen.map(f => `<option value="${esc(f.id)}"${String(f.id) === String(c.assigned_foreman_id) ? ' selected' : ''}>${esc(f.name)} (ID ${esc(f.id)})</option>`))
+        .join('');
+
+      box.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h3 style="margin:0;">Карточка #${esc(c.order_number)}</h3>
+          ${statusBadge(c.order_status)}
+        </div>
+
+        <div class="sub-box" style="font-size:0.82rem; line-height:1.5;">
+          <div><b>Адрес:</b> ${esc(c.address || '—')}</div>
+          <div><b>Клиент:</b> ${esc(c.client_name || '—')} · ${esc(c.client_phone || '—')}</div>
+          <div><b>B2B-партнёр:</b> ${esc(c.partner_name || '—')} · ${esc(c.partner_phone || '—')}</div>
+          <div><b>Дата монтажа:</b> ${esc(c.mounting_date || '—')}</div>
+        </div>
+
+        <div class="sub-box">
+          <label>Назначенный бригадир</label>
+          <div style="display:flex; gap:8px; align-items:stretch;">
+            <select id="admAssignForemanSelect" style="margin-bottom:0; flex:1;">${fmOptions}</select>
+            <button type="button" class="btn-primary" style="width:auto; white-space:nowrap;" onclick="assignOrderForeman('${esc(c.order_number)}')">Назначить</button>
+          </div>
+          ${!admForemen.length ? '<div style="font-size:0.74rem; color:var(--warning); margin-top:6px;">Добавьте Telegram ID бригадиров в FOREMAN_TG_IDS на Render (см. вкладку «Доступы TG»).</div>' : ''}
+        </div>
+
+        ${asm.length ? `
+        <div class="sub-box">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <b class="tabular" style="font-size:0.8rem; color:#60A5FA;">СБОРКА (${asm.filter(x => x.is_collected).length}/${asm.length})</b>
+            ${!c.warehouse_confirmed
+              ? `<button type="button" class="btn-primary" style="width:auto; min-height:34px; padding:4px 10px; font-size:0.76rem;" onclick="admConfirmWarehouse('${esc(c.order_number)}')">Подтвердить склад</button>`
+              : `<button type="button" class="btn-secondary" style="width:auto; min-height:34px; padding:4px 10px; font-size:0.76rem;" onclick="admCollectAll('${esc(c.order_number)}')">Собрать всё</button>`}
+          </div>
+          <div style="max-height:200px; overflow-y:auto;">
+            ${asm.map(it => `
+              <label class="check-row">
+                <input type="checkbox" ${it.is_collected ? 'checked' : ''} onchange="admToggleItem('${esc(c.order_number)}', ${it.index}, this.checked)">
+                <span style="flex:1; ${it.is_collected ? 'text-decoration:line-through; color:var(--text-secondary);' : ''}">${esc(it.name)} <b class="tabular">(${it.qty} ${esc(it.unit)})</b></span>
+              </label>`).join('')}
+          </div>
+        </div>` : ''}
+
+        <div class="sub-box">
+          <div class="tabular" style="font-size:0.8rem; font-weight:700; color:#60A5FA; margin-bottom:6px;">1. МАТЕРИАЛЫ — ${Number(c.materials_sum || 0).toLocaleString('ru-RU')} ₽</div>
+          ${mats.map((m, i) => `<div class="kv-line"><span>${i+1}. ${esc(m.name)} (${m.qty} ${esc(m.unit)})</span><b class="tabular">${(m.qty * m.price).toLocaleString('ru-RU')} ₽</b></div>`).join('') || '—'}
+        </div>
+
+        <div class="sub-box">
+          <div class="tabular" style="font-size:0.8rem; font-weight:700; color:var(--warning); margin-bottom:6px;">2. РАБОТЫ — ${Number(c.works_sum || 0).toLocaleString('ru-RU')} ₽</div>
+          ${wrks.map((w, i) => `<div class="kv-line"><span>${i+1}. ${esc(w.name)} (${w.qty} ${esc(w.unit)})</span><b class="tabular">${(w.qty * w.price).toLocaleString('ru-RU')} ₽</b></div>`).join('') || '—'}
+        </div>
+
+        <div class="sub-box" style="border-color:rgba(48,209,88,0.3);">
+          <div class="tabular" style="font-size:0.9rem; font-weight:700; color:var(--success); margin-bottom:8px;">Итого по заказу: ${Number(c.total_sum || 0).toLocaleString('ru-RU')} ₽</div>
+          <div class="grid-2">
+            <div>
+              <label>Способ оплаты</label>
+              <select id="admMcPay">
+                <option value="Наличные"${pmVal === 'Наличные' ? ' selected' : ''}>Наличные</option>
+                <option value="Безнал"${pmVal === 'Безнал' ? ' selected' : ''}>Безнал (Оплата без нал)</option>
+                <option value="Перевод"${pmVal === 'Перевод' ? ' selected' : ''}>Перевод</option>
+              </select>
+            </div>
+            <div>
+              <label>Предоплата (₽)</label>
+              <input type="number" id="admMcPrepay" value="${c.prepayment || 0}" step="any">
+            </div>
+            <div>
+              <label>ЗП Бригадира (вручную)</label>
+              <input type="number" id="admMcSalary" value="${c.foreman_salary != null ? c.foreman_salary : ''}" placeholder="Вручную" step="any">
+            </div>
+            <div>
+              <label>Отдать в офис (вручную)</label>
+              <input type="number" id="admMcOffice" value="${c.to_office_manual != null ? c.to_office_manual : ''}" placeholder="Авто / вручную" step="any">
+            </div>
+          </div>
+          <div class="cash-banner tabular" style="margin-top:4px;">
+            Забрать бригадиру: ${esc(c.to_collect_text)} · Отдать в офис: ${esc(c.to_office_text)}
+          </div>
+          <button type="button" class="btn-primary btn-success" onclick="saveAdminCard('${esc(c.order_number)}')">Сохранить финансы карточки</button>
+        </div>
+
+        ${cashReports.length ? `
+        <div class="sub-box">
+          <div style="font-size:0.8rem; font-weight:700; margin-bottom:6px;">Поступления наличных от бригадира</div>
+          ${cashReports.map(r => `
+            <div class="kv-line" style="align-items:center;">
+              <div class="tabular">
+                <b>${Number(r.amount).toLocaleString('ru-RU')} ₽</b> · ${esc(r.reported_by)}<br>
+                <span style="font-size:0.72rem; color:var(--text-secondary);">${esc(r.comment || r.created_at)}</span>
+              </div>
+              ${r.status === 'confirmed'
+                ? '<span class="badge badge-done">Подтверждено</span>'
+                : `<button type="button" class="btn-primary btn-success" style="width:auto; min-height:34px; padding:4px 10px; font-size:0.76rem;" onclick="confirmCashReport('${esc(c.order_number)}', '${esc(r.report_id)}')">Подтвердить</button>`}
+            </div>`).join('')}
+        </div>` : ''}
+
+        ${photos.length ? `
+        <div class="sub-box">
+          <div style="font-size:0.8rem; font-weight:700; margin-bottom:6px;">Фотоотчёт монтажа (${photos.length} фото)</div>
+          ${photos.map(p => `
+            <div class="photo-chip">
+              <span>${esc(p.stage || 'фото')} · ${esc(p.comment || p.created_at)}</span>
+              <a href="${esc(p.url)}" target="_blank" style="color:var(--accent); font-weight:600;">Открыть</a>
+            </div>`).join('')}
+        </div>` : ''}
+
+        <div class="sub-box" style="margin-bottom:0;">
+          <div style="font-size:0.78rem; color:var(--text-secondary); margin-bottom:6px;">Сохранить карточку на компьютер (Администратор):</div>
+          <div class="grid-2" style="margin-bottom:8px;">
+            <button type="button" class="btn-secondary" onclick="downloadCardFile('${esc(c.order_number)}', 'xlsx', 'admin')">📊 Скачать Excel</button>
+            <button type="button" class="btn-secondary" onclick="downloadCardFile('${esc(c.order_number)}', 'pdf', 'admin')">📄 Скачать PDF</button>
+          </div>
+          <div style="font-size:0.78rem; color:var(--text-secondary); margin-bottom:6px;">Карточка для бригадира:</div>
+          <div class="grid-2">
+            <button type="button" class="btn-secondary" style="color:var(--warning);" onclick="downloadCardFile('${esc(c.order_number)}', 'xlsx', 'foreman')">👷 Excel (Бригадир)</button>
+            <button type="button" class="btn-secondary" style="color:var(--warning);" onclick="downloadCardFile('${esc(c.order_number)}', 'pdf', 'foreman')">👷 PDF (Бригадир)</button>
+          </div>
+        </div>
+      `;
+    }
+
+    async function assignOrderForeman(orderId) {
+      const sel = document.getElementById('admAssignForemanSelect');
+      const foreman_id = sel ? sel.value : '';
+      const res = await fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/assign_foreman`, {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ foreman_id })
+      });
+      const resp = await res.json();
+      if (res.ok && resp.status === 'ok') {
+        haptic('light');
+        alert(foreman_id ? 'Бригадир назначен и уведомлён в Telegram' : 'Назначение бригадира снято');
+        loadAdminWorkspace(orderId);
+      } else alert(resp.message || 'Ошибка');
+    }
+
+    async function admConfirmWarehouse(orderId) {
+      const res = await fetch('/api/admin/confirm_warehouse', {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ order_id: orderId })
+      });
+      if (res.ok) { haptic('light'); openAdminCard(orderId); }
+    }
+
+    async function admToggleItem(orderId, idx, checked) {
+      const res = await fetch('/api/admin/toggle_item', {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ order_id: orderId, item_index: idx, is_collected: Boolean(checked) })
+      });
+      if (res.ok) { haptic('select'); openAdminCard(orderId); }
+    }
+
+    async function admCollectAll(orderId) {
+      const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/pickup_collect_all`, {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: '{}'
+      });
+      if (res.ok) { haptic('light'); openAdminCard(orderId); }
+    }
+
+    async function saveAdminCard(orderId) {
+      const payload = {
+        payment_method: document.getElementById('admMcPay')?.value || 'Наличные',
+        prepayment: parseFloat(document.getElementById('admMcPrepay')?.value || '0') || 0,
+        foreman_salary: document.getElementById('admMcSalary')?.value,
+        to_office_manual: document.getElementById('admMcOffice')?.value,
+      };
+      const res = await fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/mounting_card`, {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(payload)
+      });
+      const resp = await res.json();
+      if (res.ok && resp.status === 'ok') {
+        haptic('light');
+        alert('Карточка сохранена');
+        openAdminCard(orderId);
+      } else alert(resp.message || 'Ошибка сохранения');
+    }
+
+    async function confirmCashReport(orderId, reportId) {
+      const res = await fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/cash_report/${encodeURIComponent(reportId)}/confirm`, {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }), body: '{}'
+      });
+      const resp = await res.json();
+      if (res.ok && resp.status === 'ok') { haptic('light'); openAdminCard(orderId); }
+      else alert(resp.message || 'Ошибка');
+    }
+
+    async function downloadCardFile(orderId, fmt, viewMode) {
+      try {
+        const res = await fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/mounting_card/download_link`, {
+          method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ format: fmt, view: viewMode })
+        });
+        const resp = await res.json();
+        if (!res.ok || resp.status !== 'ok' || !resp.url) {
+          alert(resp.message || 'Не удалось сформировать ссылку');
+          return;
+        }
+        haptic('light');
+        const tg = window.Telegram?.WebApp;
+        if (tg && typeof tg.openLink === 'function' && tg.initData) {
+          tg.openLink(resp.url);
+        } else {
+          const a = document.createElement('a');
+          a.href = resp.path || resp.url;
+          a.download = resp.filename || `card.${fmt}`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
+      } catch (e) {
+        alert('Ошибка скачивания: ' + e.message);
+      }
+    }
+
+    async function loadAdminEnvRoles() {
+      const box = document.getElementById('admEnvRolesBox');
+      box.innerHTML = '<div style="color:var(--text-secondary);">Загрузка…</div>';
+      const res = await fetch('/api/v2/admin/env_roles', { headers: authHeaders() });
+      const resp = await res.json();
+      if (!res.ok || resp.status !== 'ok') {
+        box.innerHTML = `<div style="color:var(--danger);">${esc(resp.message || 'Ошибка')}</div>`;
+        return;
+      }
+      const d = resp.data;
+      const fmtList = (arr, emptyTxt) => arr.length
+        ? arr.map(x => `<div class="kv-line"><span>${esc(x.name)}</span><code class="tabular" style="color:#93C5FD;">${esc(x.id)}</code></div>`).join('')
+        : `<div style="font-size:0.78rem; color:var(--text-secondary);">${emptyTxt}</div>`;
+      box.innerHTML = `
+        <div class="sub-box">
+          <div style="font-size:0.78rem; font-weight:700; color:#60A5FA; margin-bottom:6px;">👑 Администратор (ADMIN_CHAT_ID)</div>
+          ${fmtList(d.admin, 'Не задан')}
+        </div>
+        <div class="sub-box">
+          <div style="font-size:0.78rem; font-weight:700; color:var(--success); margin-bottom:6px;">📦 Склад (WAREHOUSE_TG_IDS)</div>
+          ${fmtList(d.warehouse, 'Пока не заданы — добавьте WAREHOUSE_TG_IDS на Render')}
+        </div>
+        <div class="sub-box">
+          <div style="font-size:0.78rem; font-weight:700; color:var(--warning); margin-bottom:6px;">👷 Бригадиры (FOREMAN_TG_IDS)</div>
+          ${fmtList(d.foreman, 'Пока не заданы — добавьте FOREMAN_TG_IDS на Render')}
+        </div>
+      `;
+    }
+
+    async function loadAdminPartners() {
+      const box = document.getElementById('admPartnersList');
+      box.innerHTML = '<div style="color:var(--text-secondary);">Загрузка…</div>';
+      const res = await fetch('/api/v2/admin/partners', { headers: authHeaders() });
+      const resp = await res.json();
+      const rows = Array.isArray(resp.data) ? resp.data : [];
+      if (!rows.length) {
+        box.innerHTML = '<div style="color:var(--text-secondary); text-align:center; padding:12px;">Зарегистрированных B2B-партнёров пока нет</div>';
+        return;
+      }
+      box.innerHTML = rows.map(p => `
+        <div class="sub-box">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <b>${esc(p.name || p.email)}</b>
+            <span class="badge ${p.approvalStatus === 'approved' ? 'badge-done' : (p.approvalStatus === 'rejected' ? 'badge-err' : 'badge-warn')}">${esc(p.approvalStatus)}</span>
+          </div>
+          <div style="font-size:0.76rem; color:var(--text-secondary); margin:4px 0 8px;">${esc(p.company || '—')} · ${esc(p.email)} · ${esc(p.phone)}</div>
+          ${p.approvalStatus !== 'approved' ? `
+          <div class="grid-2">
+            <button type="button" class="btn-primary btn-success" onclick="approvePartner('${esc(p.id)}')">Подтвердить</button>
+            <button type="button" class="btn-primary btn-danger" onclick="rejectPartner('${esc(p.id)}')">Отклонить</button>
+          </div>` : ''}
+        </div>`).join('');
+    }
+
+    async function approvePartner(uid) {
+      const res = await fetch(`/api/v2/admin/partners/${encodeURIComponent(uid)}/approve`, { method: 'POST', headers: authHeaders() });
+      if (res.ok) { haptic('light'); loadAdminPartners(); }
+    }
+
+    async function rejectPartner(uid) {
+      const reason = prompt('Причина отклонения (необязательно):') || '';
+      const res = await fetch(`/api/v2/admin/partners/${encodeURIComponent(uid)}/reject`, {
+        method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ reason })
+      });
+      if (res.ok) { haptic('light'); loadAdminPartners(); }
+    }
+
+    if ('serviceWorker' in navigator && !window.Telegram?.WebApp?.initData) { navigator.serviceWorker.register('/sw.js').catch(() => {}); }
+    bootstrapCabinet();
+  </script>
+</body>
+</html>

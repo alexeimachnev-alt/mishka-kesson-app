@@ -28,6 +28,7 @@ from calc_module import (
     persist_active_orders,
     toggle_order_item_collected,
     get_order_lock,
+    confirm_warehouse_reservation,
     ADMIN_CHAT_IDS,
     MESSAGES,
     YANDEX_MAPS_URL,
@@ -360,6 +361,9 @@ def _serialize_order_for_ios(oid: str, order: dict, *, viewer_role: str = ROLE_A
         "hasGoods": bool(order.get("has_goods", True)),
         "hasWorks": bool(order.get("has_works", order.get("is_works", False))),
         "isCombined": bool(order.get("is_combined", False)),
+        "warehouseConfirmed": bool(order.get("warehouse_confirmed", False)),
+        "assignedForemanId": str(order.get("assigned_foreman_id") or ""),
+        "assignedForemanName": str(order.get("assigned_foreman_name") or ""),
         "pickupQrURL": f"/api/orders/{oid}/qr.svg",
         "pickupPayload": f"MISHKA_ORDER:{oid}",
     }
@@ -408,6 +412,8 @@ def _order_belongs_to_any_linked_identity(order: dict, *, user_id: str = "", ema
 
 
 @orders_bp.route("/api/ios/orders", methods=["GET"])
+@orders_bp.route("/api/mobile/orders", methods=["GET"])
+@orders_bp.route("/api/android/orders", methods=["GET"])
 def api_ios_get_orders():
     try:
         actor = resolve_authenticated_actor()
@@ -768,6 +774,8 @@ def get_user_orders():
 
 
 @orders_bp.route("/api/ios/create_order", methods=["POST"])
+@orders_bp.route("/api/mobile/create_order", methods=["POST"])
+@orders_bp.route("/api/android/create_order", methods=["POST"])
 @orders_bp.route("/api/miniapp_order", methods=["POST"])
 def handle_miniapp_order():
     try:
@@ -779,7 +787,7 @@ def handle_miniapp_order():
             if cached:
                 return jsonify(cached["body"]), cached["status_code"]
 
-        actor = user_from_bearer(request, IOS_USERS_DB, builtin_staff_accounts_live())
+        actor = resolve_authenticated_actor(data)
         if actor:
             actor_role = normalize_role(actor.get("role"))
             if actor_role == ROLE_PARTNER and get_partner_approval_status(actor) != "approved":
@@ -789,6 +797,15 @@ def handle_miniapp_order():
                 data["email"] = str(actor.get("email") or data.get("email") or "").strip().lower()
                 if not data.get("phone"):
                     data["phone"] = actor.get("phone") or data.get("client_phone")
+            elif actor_role == ROLE_ADMIN:
+                # Администратор может свободно оформлять заказ как клиент (для себя или от имени клиента)
+                data["created_by_role"] = ROLE_ADMIN
+                if not data.get("user_id") or str(data.get("user_id")).strip() in ("", "0"):
+                    data["user_id"] = actor.get("id") or data.get("chat_id") or 0
+                if not data.get("email"):
+                    data["email"] = str(actor.get("email") or "").strip().lower()
+                if not data.get("phone") and not data.get("client_phone"):
+                    data["phone"] = actor.get("phone") or ""
 
         if not data.get("user_id") or str(data.get("user_id")).strip() in ("", "0"):
             extracted_uid = _extract_tg_uid_from_init_data(
@@ -1261,6 +1278,9 @@ def api_v2_order_mounting_card(order_id):
             "partner_name": card["partner_name"],
             "partner_phone": card["partner_phone"],
             "foreman_note": card["foreman_note"],
+            "assigned_foreman_id": str(order.get("assigned_foreman_id") or ""),
+            "assigned_foreman_name": str(order.get("assigned_foreman_name") or ""),
+            "cash_reports": list(order.get("cash_reports") or []),
             "payment_method": card["payment_method"],
             "is_cashless": is_cashless,
             "total_sum": total_sum,
@@ -1280,4 +1300,383 @@ def api_v2_order_mounting_card(order_id):
     card["to_collect_text"] = "Оплата без нал" if is_cashless else f"{to_collect:,.0f} ₽".replace(",", " ")
     card["to_office"] = 0.0 if is_cashless else to_office
     card["to_office_text"] = "Оплата без нал" if is_cashless else f"{to_office:,.0f} ₽".replace(",", " ")
+    card["warehouse_confirmed"] = bool(order.get("warehouse_confirmed", False))
+    card["order_status"] = str(order.get("status") or "active")
+    card["assigned_foreman_id"] = str(order.get("assigned_foreman_id") or "")
+    card["assigned_foreman_name"] = str(order.get("assigned_foreman_name") or "")
+    card["cash_reports"] = list(order.get("cash_reports") or [])
+    from warehouse_items import is_physical_goods_item, sync_delivery_collected_flags
+    sync_delivery_collected_flags(order)
+    raw_items = order.get("items") or []
+    col_flags = order.get("collected") or []
+    card["assembly_items"] = [
+        {
+            "index": idx,
+            "item_key": str(it.get("item_key") or it.get("code") or f"item_{idx}"),
+            "name": str(it.get("name", "")),
+            "qty": float(it.get("qty", 1)),
+            "unit": str(it.get("unit", "шт")),
+            "is_collected": bool(col_flags[idx]) if idx < len(col_flags) else False,
+        }
+        for idx, it in enumerate(raw_items)
+        if is_physical_goods_item(it)
+    ]
     return jsonify({"status": "ok", "data": card}), 200
+
+
+_DOWNLOAD_TOKENS = {}
+_DOWNLOAD_TOKENS_LOCK = __import__("threading").Lock()
+
+
+def _create_download_token(order_id: str, fmt: str, export_role: str) -> str:
+    import secrets as _sec
+    import time as _t
+    tok = _sec.token_urlsafe(24)
+    now = _t.time()
+    with _DOWNLOAD_TOKENS_LOCK:
+        # Очистка просроченных токенов (> 10 минут)
+        expired = [k for k, v in _DOWNLOAD_TOKENS.items() if now > v["expires_ts"]]
+        for k in expired:
+            _DOWNLOAD_TOKENS.pop(k, None)
+        _DOWNLOAD_TOKENS[tok] = {
+            "order_id": str(order_id),
+            "fmt": str(fmt),
+            "export_role": str(export_role),
+            "expires_ts": now + 600,
+        }
+    return tok
+
+
+@orders_bp.route("/api/admin/confirm_warehouse", methods=["POST"])
+def api_admin_confirm_warehouse():
+    """Подтверждает заказ на складе (резерв) из Mini App / мобильного приложения."""
+    data = request.json or {}
+    actor = _resolve_order_staff_actor(data)
+    if not actor:
+        return jsonify({"status": "error", "message": "Нет прав для подтверждения на складе"}), 403
+    order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
+    if not order_id:
+        return jsonify({"status": "error", "message": "Укажите order_id"}), 400
+    ok = confirm_warehouse_reservation(order_id, str(actor.get("name") or "Склад МИШКА"))
+    if not ok:
+        return jsonify({"status": "error", "message": f"Заказ #{order_id} не найден"}), 404
+    order, oid = get_active_order(order_id)
+    try:
+        from bot_handlers import sync_order_telegram_keyboards
+        sync_order_telegram_keyboards(oid)
+    except Exception:
+        pass
+    return jsonify({"status": "ok", "data": _serialize_order_for_ios(oid, order, viewer_role=actor.get("role", ROLE_ADMIN))}), 200
+
+
+@orders_bp.route("/api/v2/orders/<order_id>/mounting_card.pdf", methods=["GET"])
+def api_v2_order_mounting_card_pdf(order_id):
+    """Экспорт PDF-карточки монтажа: admin — полная (или ?view=foreman), foreman — карточка бригадира."""
+    actor = resolve_authenticated_actor()
+    if not actor:
+        return jsonify({"status": "error", "message": "Требуется авторизация"}), 401
+    role = normalize_role(actor.get("role"))
+    if role not in (ROLE_ADMIN, ROLE_FOREMAN):
+        return jsonify({"status": "error", "message": "Карточка монтажа доступна только администратору и назначенному бригадиру"}), 403
+    order, oid = get_active_order(order_id)
+    if not order:
+        return jsonify({"status": "error", "message": f"Заказ #{order_id} не найден"}), 404
+    if role == ROLE_FOREMAN and not foreman_assigned_to_order(order, actor):
+        return jsonify({"status": "error", "message": "Нет доступа к чужому монтажному заданию"}), 403
+    from mounting_card_excel import card_dict_from_order
+    from mounting_card_pdf import build_mounting_card_pdf_bytes
+    card = card_dict_from_order(oid, order)
+    export_role = "foreman" if (role == ROLE_FOREMAN or str(request.args.get("view") or "").lower() == "foreman") else "admin"
+    pdf_bytes = build_mounting_card_pdf_bytes(card, role=export_role)
+    fname = f"mishka_foreman_card_{oid}.pdf" if export_role == "foreman" else f"mishka_mounting_card_{oid}.pdf"
+    return send_file(
+        _io.BytesIO(pdf_bytes),
+        mimetype="application/pdf",
+        as_attachment=True,
+        download_name=fname,
+    )
+
+
+@orders_bp.route("/api/v2/orders/<order_id>/mounting_card/download_link", methods=["POST"])
+def api_v2_mounting_card_download_link(order_id):
+    """Выдаёт временную (10 мин.) ссылку на скачивание Excel или PDF на компьютер (работает даже из Telegram WebView)."""
+    data = request.json or {}
+    actor = resolve_authenticated_actor(data)
+    if not actor:
+        return jsonify({"status": "error", "message": "Требуется авторизация"}), 401
+    role = normalize_role(actor.get("role"))
+    if role not in (ROLE_ADMIN, ROLE_FOREMAN):
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    order, oid = get_active_order(order_id)
+    if not order:
+        return jsonify({"status": "error", "message": f"Заказ #{order_id} не найден"}), 404
+    if role == ROLE_FOREMAN and not foreman_assigned_to_order(order, actor):
+        return jsonify({"status": "error", "message": "Нет доступа к чужому монтажному заданию"}), 403
+
+    fmt = str(data.get("format") or "xlsx").strip().lower()
+    if fmt not in ("xlsx", "pdf"):
+        return jsonify({"status": "error", "message": "Формат: xlsx или pdf"}), 400
+    view = str(data.get("view") or "admin").strip().lower()
+    export_role = "foreman" if (role == ROLE_FOREMAN or view == "foreman") else "admin"
+    tok = _create_download_token(oid, fmt, export_role)
+    base_url = request.host_url.rstrip("/") if request.host_url else ""
+    prefix = "Карточка_бригадира" if export_role == "foreman" else "Карточка_монтажа"
+    return jsonify({
+        "status": "ok",
+        "token": tok,
+        "path": f"/api/v2/downloads/{tok}",
+        "url": f"{base_url}/api/v2/downloads/{tok}",
+        "filename": f"{prefix}_{oid}.{fmt}",
+    }), 200
+
+
+@orders_bp.route("/api/v2/downloads/<token>", methods=["GET"])
+def api_v2_download_by_token(token):
+    """Скачивает Excel или PDF монтажной карточки по временному токену с заголовком Content-Disposition: attachment."""
+    import time as _t
+    with _DOWNLOAD_TOKENS_LOCK:
+        entry = _DOWNLOAD_TOKENS.get(str(token or "").strip())
+    if not entry or _t.time() > entry["expires_ts"]:
+        return jsonify({"status": "error", "message": "Ссылка на скачивание истекла — нажмите кнопку скачивания ещё раз"}), 410
+    order, oid = get_active_order(entry["order_id"])
+    if not order:
+        return jsonify({"status": "error", "message": "Заказ не найден"}), 404
+    from mounting_card_excel import card_dict_from_order, build_mounting_card_xlsx_bytes
+    card = card_dict_from_order(oid, order)
+    export_role = entry["export_role"]
+    fmt = entry["fmt"]
+    prefix = "Kartochka_brigadira" if export_role == "foreman" else "Kartochka_montazha"
+    if fmt == "pdf":
+        from mounting_card_pdf import build_mounting_card_pdf_bytes
+        raw = build_mounting_card_pdf_bytes(card, role=export_role)
+        mime = "application/pdf"
+    else:
+        raw = build_mounting_card_xlsx_bytes(card, role=export_role)
+        mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return send_file(
+        _io.BytesIO(raw),
+        mimetype=mime,
+        as_attachment=True,
+        download_name=f"{prefix}_{oid}.{fmt}",
+    )
+
+
+@orders_bp.route("/api/v2/orders/<order_id>/assign_foreman", methods=["POST"])
+def api_v2_assign_foreman(order_id):
+    """Назначает бригадира на заказ (только администратор). Отправляет уведомление бригадиру в Telegram."""
+    data = request.json or {}
+    actor = resolve_authenticated_actor(data)
+    if not actor:
+        return jsonify({"status": "error", "message": "Требуется авторизация"}), 401
+    if normalize_role(actor.get("role")) != ROLE_ADMIN:
+        return jsonify({"status": "error", "message": "Назначать бригадира может только администратор"}), 403
+
+    foreman_id = str(data.get("foreman_id") or "").strip()
+    foreman_name = str(data.get("foreman_name") or "").strip()
+    foreman_email = str(data.get("foreman_email") or "").strip().lower()
+
+    if foreman_id:
+        load_ios_users()
+        from staff_env_roles import list_all_foremen
+        for fm in list_all_foremen(IOS_USERS_DB):
+            if str(fm["id"]) == foreman_id:
+                foreman_name = foreman_name or fm["name"]
+                foreman_email = foreman_email or fm.get("email", "")
+                break
+
+    with get_order_lock(order_id):
+        order, oid = get_active_order(order_id)
+        if not order:
+            return jsonify({"status": "error", "message": f"Заказ #{order_id} не найден"}), 404
+        old_fm = {"id": order.get("assigned_foreman_id") or "", "name": order.get("assigned_foreman_name") or ""}
+        order["assigned_foreman_id"] = foreman_id
+        order["assigned_foreman_name"] = foreman_name
+        order["assigned_foreman_email"] = foreman_email
+        ACTIVE_ORDERS[oid] = order
+        persist_active_orders(oid)
+
+    log_audit_event(
+        str(actor.get("email") or actor.get("id")),
+        "foreman_assign",
+        oid,
+        f"Назначен бригадир на #{oid}: {foreman_name or foreman_id or 'снят'}",
+        old_value=old_fm,
+        new_value={"id": foreman_id, "name": foreman_name},
+    )
+
+    # Уведомляем бригадира в Telegram с кнопкой прямого открытия его кабинета /staff
+    if foreman_id and foreman_id.isdigit() and TELEGRAM_ACTIVE and tele_types is not None:
+        try:
+            import os as _os
+            from blueprints.core_bp import ASSET_VERSION
+            render_url = _os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
+            staff_url = f"{render_url}/staff?v={ASSET_VERSION}&order={oid}"
+            kb_fm = tele_types.InlineKeyboardMarkup(row_width=1)
+            kb_fm.add(tele_types.InlineKeyboardButton("👷 Открыть монтажную карточку", web_app=tele_types.WebAppInfo(url=staff_url)))
+            addr = order.get("delivery_address") or order.get("delivery_info") or "—"
+            bot.send_message(
+                int(foreman_id),
+                f"👷 <b>Вам назначен монтаж по заказу #{oid}</b>\n"
+                f"📍 <b>Объект:</b> {addr}\n"
+                f"👤 <b>Клиент:</b> {order.get('client_name') or '—'}\n\n"
+                f"Откройте карточку в кабинете бригадира, чтобы посмотреть комплектацию и загрузить фотоотчёт.",
+                parse_mode="HTML",
+                reply_markup=kb_fm,
+            )
+        except Exception as fm_err:
+            print(f"[TG FOREMAN ASSIGN NOTIFY WARN] {foreman_id}: {fm_err}")
+
+    return jsonify({
+        "status": "ok",
+        "data": {
+            "order_id": oid,
+            "assigned_foreman_id": foreman_id,
+            "assigned_foreman_name": foreman_name,
+        },
+    }), 200
+
+
+@orders_bp.route("/api/v2/orders/<order_id>/photos", methods=["GET"])
+def api_v2_order_photos(order_id):
+    """Список фотографий фотоотчёта по заказу (доступ: admin или назначенный foreman)."""
+    actor = resolve_authenticated_actor()
+    if not actor:
+        return jsonify({"status": "error", "message": "Требуется авторизация"}), 401
+    role = normalize_role(actor.get("role"))
+    if role not in (ROLE_ADMIN, ROLE_FOREMAN):
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    order, oid = get_active_order(order_id)
+    if not order:
+        return jsonify({"status": "error", "message": "Заказ не найден"}), 404
+    if role == ROLE_FOREMAN and not foreman_assigned_to_order(order, actor):
+        return jsonify({"status": "error", "message": "Нет доступа к чужому монтажному заданию"}), 403
+
+    from db_layer import init_db_and_migrate, db_session
+    init_db_and_migrate()
+    photos = []
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT media_id, filename, mime_type, size_bytes, uploaded_by, stage, comment, created_at "
+            "FROM media_files WHERE order_id = ? ORDER BY created_at DESC",
+            (oid,),
+        ).fetchall()
+        for r in rows:
+            d = dict(r)
+            d["url"] = f"/api/v2/media/{d['media_id']}"
+            photos.append(d)
+    return jsonify({"status": "ok", "data": photos}), 200
+
+
+@orders_bp.route("/api/v2/orders/<order_id>/cash_report", methods=["POST"])
+def api_v2_order_cash_report(order_id):
+    """
+    Фиксация получения наличных бригадиром (ТЗ §8.3):
+    создаёт запись со статусом pending_confirmation и уведомляет администратора.
+    Не засчитывается автоматически в paid_confirmed до подтверждения администратором.
+    """
+    import datetime as _dt
+    import secrets as _sec
+    data = request.json or {}
+    actor = resolve_authenticated_actor(data)
+    if not actor:
+        return jsonify({"status": "error", "message": "Требуется авторизация"}), 401
+    role = normalize_role(actor.get("role"))
+    if role not in (ROLE_ADMIN, ROLE_FOREMAN):
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+
+    try:
+        amount = float(data.get("amount") or 0)
+    except (TypeError, ValueError):
+        amount = 0.0
+    if amount <= 0:
+        return jsonify({"status": "error", "message": "Укажите сумму наличных больше 0"}), 400
+    comment = str(data.get("comment") or "").strip()[:300]
+
+    with get_order_lock(order_id):
+        order, oid = get_active_order(order_id)
+        if not order:
+            return jsonify({"status": "error", "message": "Заказ не найден"}), 404
+        if role == ROLE_FOREMAN and not foreman_assigned_to_order(order, actor):
+            return jsonify({"status": "error", "message": "Нет доступа к чужому монтажному заданию"}), 403
+
+        entry = {
+            "report_id": f"cr_{_sec.token_hex(4)}",
+            "amount": round(amount, 2),
+            "comment": comment,
+            "reported_by": str(actor.get("name") or actor.get("email") or actor.get("id")),
+            "reported_by_id": str(actor.get("id") or ""),
+            "created_at": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "status": "pending_confirmation",
+        }
+        reports = list(order.get("cash_reports") or [])
+        reports.insert(0, entry)
+        order["cash_reports"] = reports
+        ACTIVE_ORDERS[oid] = order
+        persist_active_orders(oid)
+
+    log_audit_event(
+        str(actor.get("email") or actor.get("id")),
+        "cash_report_created",
+        oid,
+        f"Зафиксированы наличные по #{oid}: {amount:,.0f} ₽ ({entry['reported_by']})",
+        new_value=entry,
+    )
+
+    from telegram_gateway import send_message as tg_send_message
+    from admin_config import OWNER_ADMIN_ID
+    tg_send_message(
+        OWNER_ADMIN_ID,
+        f"💵 <b>Бригадир зафиксировал получение наличных</b>\n"
+        f"Заказ: <b>#{oid}</b>\n"
+        f"Сумма: <b>{amount:,.0f} ₽</b>\n"
+        f"Сотрудник: {entry['reported_by']}\n"
+        f"Комментарий: {comment or '—'}\n"
+        f"<i>Подтвердите поступление в кабинете администратора (/staff).</i>".replace(",", " "),
+    )
+    return jsonify({"status": "ok", "data": entry}), 201
+
+
+@orders_bp.route("/api/v2/orders/<order_id>/cash_report/<report_id>/confirm", methods=["POST"])
+def api_v2_order_cash_report_confirm(order_id, report_id):
+    """Подтверждение получения наличных администратором -> увеличивает paid_confirmed."""
+    import datetime as _dt
+    data = request.json or {}
+    actor = resolve_authenticated_actor(data)
+    if not actor:
+        return jsonify({"status": "error", "message": "Требуется авторизация"}), 401
+    if normalize_role(actor.get("role")) != ROLE_ADMIN:
+        return jsonify({"status": "error", "message": "Подтверждать поступление денег может только администратор"}), 403
+
+    with get_order_lock(order_id):
+        order, oid = get_active_order(order_id)
+        if not order:
+            return jsonify({"status": "error", "message": "Заказ не найден"}), 404
+        reports = list(order.get("cash_reports") or [])
+        target = None
+        for r in reports:
+            if str(r.get("report_id")) == str(report_id):
+                target = r
+                break
+        if not target:
+            return jsonify({"status": "error", "message": "Запись о наличных не найдена"}), 404
+        if target.get("status") == "confirmed":
+            return jsonify({"status": "ok", "data": target, "paid_confirmed": float(order.get("paid_confirmed") or 0)}), 200
+        old_paid = float(order.get("paid_confirmed") or 0.0)
+        new_paid = round(old_paid + float(target.get("amount") or 0.0), 2)
+        target["status"] = "confirmed"
+        target["confirmed_at"] = _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        target["confirmed_by"] = str(actor.get("name") or actor.get("email") or "admin")
+        order["cash_reports"] = reports
+        order["paid_confirmed"] = new_paid
+        ACTIVE_ORDERS[oid] = order
+        persist_active_orders(oid)
+
+    log_audit_event(
+        str(actor.get("email") or actor.get("id")),
+        "cash_report_confirmed",
+        oid,
+        f"Подтверждены наличные по #{oid}: +{target['amount']:,.0f} ₽ (итого оплачено: {new_paid:,.0f} ₽)",
+        old_value={"paid_confirmed": old_paid},
+        new_value={"paid_confirmed": new_paid, "report_id": report_id},
+    )
+    return jsonify({"status": "ok", "data": target, "paid_confirmed": new_paid}), 200

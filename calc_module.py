@@ -959,21 +959,24 @@ def build_order_payload(data: dict):
 
 
 def confirm_warehouse_reservation(order_id: str, manager_name: str = "") -> bool:
-    """Этап 1: кладовщик подтверждает заказ; резерв в SQLite (stock_service)."""
-    order, order_id = get_active_order(order_id)
-    if not order:
-        return False
-    if order.get("warehouse_confirmed"):
+    """Этап 1: подтверждение заказа на складе; атомарно под per-order lock + резерв в SQLite."""
+    with get_order_lock(order_id):
+        order, real_oid = get_active_order(order_id)
+        if not order:
+            return False
+        already = bool(order.get("warehouse_confirmed"))
+        order["warehouse_confirmed"] = True
+        if manager_name:
+            order["warehouse_confirmed_by"] = manager_name
+        ACTIVE_ORDERS[real_oid] = order
+        persist_active_orders(real_oid)
+        if not already:
+            try:
+                from stock_service import reserve_stock_for_order
+                reserve_stock_for_order(real_oid, order.get("items") or [])
+            except Exception as st_err:
+                print(f"[STOCK RESERVE on confirm] {st_err}")
         return True
-    order["warehouse_confirmed"] = True
-    order["warehouse_confirmed_by"] = manager_name
-    persist_active_orders(order_id)
-    try:
-        from stock_service import reserve_stock_for_order
-        reserve_stock_for_order(order_id, order.get("items") or [])
-    except Exception as st_err:
-        print(f"[STOCK RESERVE on confirm] {st_err}")
-    return True
 
 
 def make_warehouse_keyboard(order_id: str):

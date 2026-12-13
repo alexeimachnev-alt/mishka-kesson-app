@@ -331,6 +331,8 @@ def api_admin_retention_run():
 
 
 @admin_bp.route("/api/ios/push_test", methods=["POST"])
+@admin_bp.route("/api/mobile/push_test", methods=["POST"])
+@admin_bp.route("/api/android/push_test", methods=["POST"])
 def api_ios_push_test():
     try:
         from ios_push import apns_configured, fcm_configured, send_push_to_email, token_entries_for_email
@@ -374,6 +376,8 @@ def api_ios_push_test():
 
 
 @admin_bp.route("/api/ios/register_device", methods=["POST"])
+@admin_bp.route("/api/mobile/register_device", methods=["POST"])
+@admin_bp.route("/api/android/register_device", methods=["POST"])
 def api_ios_register_device():
     try:
         from ios_push import register_device_token
@@ -617,6 +621,39 @@ def api_v2_media_download(media_id):
     ok, meta, data_or_err = read_media_bytes(media_id)
     if not ok:
         return jsonify({"status": "error", "message": str(data_or_err)}), (404 if meta is None else 502)
-    if normalize_role(actor.get("role")) == ROLE_PARTNER:
+    role = normalize_role(actor.get("role"))
+    if role == ROLE_PARTNER:
         return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    if role == ROLE_FOREMAN:
+        actor_ident = str(actor.get("email") or actor.get("id") or "").strip().lower()
+        uploaded_by = str(meta.get("uploaded_by") or "").strip().lower()
+        ord_id = str(meta.get("order_id") or "").strip()
+        allowed_fm = (uploaded_by and uploaded_by == actor_ident)
+        if not allowed_fm and ord_id:
+            from calc_module import get_active_order
+            from ios_auth_helpers import foreman_assigned_to_order
+            ord_obj, _ = get_active_order(ord_id)
+            if ord_obj and foreman_assigned_to_order(ord_obj, actor):
+                allowed_fm = True
+        if not allowed_fm:
+            return jsonify({"status": "error", "message": "Нет доступа к чужому фотоотчёту"}), 403
     return send_file(_io.BytesIO(data_or_err), mimetype=meta.get("mime_type") or "application/octet-stream", as_attachment=False, download_name=meta.get("filename") or f"{media_id}.bin")
+
+
+@admin_bp.route("/api/v2/admin/env_roles", methods=["GET"])
+def api_v2_admin_env_roles():
+    actor, err = require_admin_user()
+    if err:
+        return err
+    from staff_env_roles import get_env_roles_summary
+    return jsonify({"status": "ok", "data": get_env_roles_summary()}), 200
+
+
+@admin_bp.route("/api/v2/admin/foremen", methods=["GET"])
+def api_v2_admin_foremen():
+    actor, err = require_admin_user()
+    if err:
+        return err
+    load_ios_users()
+    from staff_env_roles import list_all_foremen
+    return jsonify({"status": "ok", "data": list_all_foremen(IOS_USERS_DB)}), 200

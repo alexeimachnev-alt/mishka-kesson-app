@@ -266,7 +266,7 @@ def _mark_callback_seen(call_id: str) -> bool:
     return False
 
 
-def _refresh_telegram_message_keyboard(chat_id, message_id, order_id: str, min_rev: int = 0) -> None:
+def _refresh_telegram_message_keyboard(chat_id, message_id, order_id: str, min_rev: int = 0, *, force: bool = False) -> None:
     if not chat_id or not message_id:
         return
     key = (int(chat_id), int(message_id))
@@ -277,7 +277,7 @@ def _refresh_telegram_message_keyboard(chat_id, message_id, order_id: str, min_r
             return
         cur_rev = int(order.get("_rev") or 0)
         last_rev = int(_LAST_SENT_KB_REV.get(key, -1))
-        if cur_rev > 0 and cur_rev <= last_rev and cur_rev >= min_rev:
+        if not force and cur_rev > 0 and cur_rev <= last_rev and cur_rev >= min_rev:
             return
         new_kb = make_warehouse_keyboard(oid)
         if not new_kb:
@@ -373,8 +373,9 @@ def _format_mounting_card_telegram_html(order_id: str, card: dict) -> str:
     return "\n".join(lines)
 
 
-def _send_admin_mounting_card(chat_id: int, order_id: str, order: dict, *, send_excel: bool = True):
+def _send_admin_mounting_card(chat_id: int, order_id: str, order: dict, *, send_files: bool = True):
     from mounting_card_excel import card_dict_from_order, build_mounting_card_xlsx_bytes
+    from mounting_card_pdf import build_mounting_card_pdf_bytes
     card = card_dict_from_order(order_id, order)
     text_html = _format_mounting_card_telegram_html(order_id, card)
     kb = tele_types.InlineKeyboardMarkup(row_width=2)
@@ -382,19 +383,30 @@ def _send_admin_mounting_card(chat_id: int, order_id: str, order: dict, *, send_
         tele_types.InlineKeyboardButton("💵 Наличные", callback_data=f"mcpay_{order_id}_cash"),
         tele_types.InlineKeyboardButton("📑 Оплата без нал", callback_data=f"mcpay_{order_id}_invoice"),
     )
-    kb.add(
-        tele_types.InlineKeyboardButton("📊 Скачать Excel (Админ + Бригадир)", callback_data=f"mcardxl_{order_id}"),
-        tele_types.InlineKeyboardButton("👷 Excel для бригадира (БЕЗ ЦЕН)", callback_data=f"mcardf_{order_id}"),
+    kb.row(
+        tele_types.InlineKeyboardButton("📊 Excel (Админ)", callback_data=f"mcardxl_{order_id}"),
+        tele_types.InlineKeyboardButton("📄 PDF (Админ)", callback_data=f"mcardpdf_{order_id}"),
+    )
+    kb.row(
+        tele_types.InlineKeyboardButton("👷 Excel (Бригадир)", callback_data=f"mcardf_{order_id}"),
+        tele_types.InlineKeyboardButton("👷 PDF (Бригадир)", callback_data=f"mcardfpdf_{order_id}"),
     )
     bot.send_message(chat_id, text_html, parse_mode="HTML", reply_markup=kb)
-    if send_excel:
-        xlsx_bytes = build_mounting_card_xlsx_bytes(card, role="admin")
-        bio = _io.BytesIO(xlsx_bytes)
-        bio.name = f"Карточка_монтажа_{order_id}.xlsx"
+    if send_files:
+        bio_xl = _io.BytesIO(build_mounting_card_xlsx_bytes(card, role="admin"))
+        bio_xl.name = f"Карточка_монтажа_{order_id}.xlsx"
         bot.send_document(
             chat_id,
-            bio,
-            caption=f"📋 <b>Монтажная карточка #{order_id}</b> (2 листа: Администратор + Бригадир без цен)",
+            bio_xl,
+            caption=f"📊 <b>Монтажная карточка #{order_id} (Excel)</b>",
+            parse_mode="HTML",
+        )
+        bio_pdf = _io.BytesIO(build_mounting_card_pdf_bytes(card, role="admin"))
+        bio_pdf.name = f"Карточка_монтажа_{order_id}.pdf"
+        bot.send_document(
+            chat_id,
+            bio_pdf,
+            caption=f"📄 <b>Монтажная карточка #{order_id} (PDF)</b>",
             parse_mode="HTML",
         )
 
@@ -510,7 +522,7 @@ def _handle_callbacks_inner(call):
             bot.answer_callback_query(call.id, f"Заказ #{raw_oid} не найден", show_alert=True)
             return
         bot.answer_callback_query(call.id, f"Открываю карточку #{order_id} 📋")
-        _send_admin_mounting_card(call.message.chat.id, order_id, order, send_excel=True)
+        _send_admin_mounting_card(call.message.chat.id, order_id, order, send_files=True)
         return
 
     if data.startswith("mcardxl_"):
@@ -525,8 +537,25 @@ def _handle_callbacks_inner(call):
         from mounting_card_excel import card_dict_from_order, build_mounting_card_xlsx_bytes
         bio = _io.BytesIO(build_mounting_card_xlsx_bytes(card_dict_from_order(order_id, order), role="admin"))
         bio.name = f"Карточка_монтажа_{order_id}.xlsx"
-        bot.answer_callback_query(call.id, "Отправляю Excel (Админ) 📊")
-        bot.send_document(call.message.chat.id, bio, caption=f"📋 Карточка монтажа #{order_id} (Администратор + Бригадир)")
+        bot.answer_callback_query(call.id, "Отправляю Excel 📊")
+        bot.send_document(call.message.chat.id, bio, caption=f"📊 Монтажная карточка #{order_id} (Excel)")
+        return
+
+    if data.startswith("mcardpdf_"):
+        if not is_telegram_bot_owner(call.from_user.id):
+            bot.answer_callback_query(call.id, "Доступ запрещён", show_alert=True)
+            return
+        raw_oid = data.split("_", 1)[1]
+        order, order_id = _get_or_recover_order(raw_oid, call.message)
+        if not order:
+            bot.answer_callback_query(call.id, "Заказ не найден")
+            return
+        from mounting_card_excel import card_dict_from_order
+        from mounting_card_pdf import build_mounting_card_pdf_bytes
+        bio = _io.BytesIO(build_mounting_card_pdf_bytes(card_dict_from_order(order_id, order), role="admin"))
+        bio.name = f"Карточка_монтажа_{order_id}.pdf"
+        bot.answer_callback_query(call.id, "Отправляю PDF 📄")
+        bot.send_document(call.message.chat.id, bio, caption=f"📄 Монтажная карточка #{order_id} (PDF)")
         return
 
     if data.startswith("mcardf_"):
@@ -541,8 +570,25 @@ def _handle_callbacks_inner(call):
         from mounting_card_excel import card_dict_from_order, build_mounting_card_xlsx_bytes
         bio = _io.BytesIO(build_mounting_card_xlsx_bytes(card_dict_from_order(order_id, order), role="foreman"))
         bio.name = f"Карточка_бригадира_{order_id}.xlsx"
-        bot.answer_callback_query(call.id, "Отправляю карточку бригадира (без цен) 👷")
-        bot.send_document(call.message.chat.id, bio, caption=f"👷 <b>Карточка бригадира #{order_id}</b> (строго БЕЗ цен позиций)", parse_mode="HTML")
+        bot.answer_callback_query(call.id, "Отправляю карточку бригадира (Excel) 👷")
+        bot.send_document(call.message.chat.id, bio, caption=f"👷 <b>Монтажная карточка #{order_id} (для бригадира, Excel)</b>", parse_mode="HTML")
+        return
+
+    if data.startswith("mcardfpdf_"):
+        if not is_telegram_bot_owner(call.from_user.id):
+            bot.answer_callback_query(call.id, "Доступ запрещён", show_alert=True)
+            return
+        raw_oid = data.split("_", 1)[1]
+        order, order_id = _get_or_recover_order(raw_oid, call.message)
+        if not order:
+            bot.answer_callback_query(call.id, "Заказ не найден")
+            return
+        from mounting_card_excel import card_dict_from_order
+        from mounting_card_pdf import build_mounting_card_pdf_bytes
+        bio = _io.BytesIO(build_mounting_card_pdf_bytes(card_dict_from_order(order_id, order), role="foreman"))
+        bio.name = f"Карточка_бригадира_{order_id}.pdf"
+        bot.answer_callback_query(call.id, "Отправляю карточку бригадира (PDF) 👷")
+        bot.send_document(call.message.chat.id, bio, caption=f"👷 <b>Монтажная карточка #{order_id} (для бригадира, PDF)</b>", parse_mode="HTML")
         return
 
     if data.startswith("mcpay_"):
@@ -607,7 +653,7 @@ def _handle_callbacks_inner(call):
         manager_name = get_admin_name(call.from_user.id)
         confirm_warehouse_reservation(order_id, manager_name)
         order = get_active_order(order_id)[0]
-        _refresh_telegram_message_keyboard(call.message.chat.id, call.message.message_id, order_id)
+        _refresh_telegram_message_keyboard(call.message.chat.id, call.message.message_id, order_id, force=True)
         sync_order_telegram_keyboards(
             order_id,
             exclude_chat_id=call.message.chat.id,
@@ -649,8 +695,13 @@ def _handle_callbacks_inner(call):
             bot.answer_callback_query(call.id, "Позиция не найдена в заказе")
             return
         if order.get("has_goods", True) and not order.get("warehouse_confirmed"):
-            bot.answer_callback_query(call.id, "Сначала подтвердите заказ на складе")
-            return
+            from staff_env_roles import resolve_env_role_for_tg_id
+            _env_r = resolve_env_role_for_tg_id(call.from_user.id)
+            if is_telegram_bot_owner(call.from_user.id) or call.from_user.id in ADMIN_CHAT_IDS or (_env_r and _env_r['role'] in ('admin', 'warehouse')):
+                confirm_warehouse_reservation(order_id, get_admin_name(call.from_user.id))
+            else:
+                bot.answer_callback_query(call.id, "Сначала подтвердите заказ на складе")
+                return
 
         order, order_id, new_state, rev = toggle_order_item_collected(order_id, item_idx)
         if not order:
@@ -683,11 +734,7 @@ def _handle_callbacks_inner(call):
             order["agreed_by"] = manager_name
 
         persist_active_orders(order_id)
-        new_kb = make_warehouse_keyboard(order_id)
-        try:
-            bot.edit_message_reply_markup(chat_id=call.message.chat.id, message_id=call.message.message_id, reply_markup=new_kb)
-        except Exception:
-            pass
+        _refresh_telegram_message_keyboard(call.message.chat.id, call.message.message_id, order_id, force=True)
         sync_order_telegram_keyboards(order_id, exclude_chat_id=call.message.chat.id, exclude_message_id=call.message.message_id)
 
         update_sheet_status(order_id, "Согласован", assembler=manager_name, manager=manager_name)
@@ -733,11 +780,7 @@ def _handle_callbacks_inner(call):
             order["works_agreed"] = True
 
         persist_active_orders(order_id)
-        new_kb = make_warehouse_keyboard(order_id)
-        try:
-            bot.edit_message_reply_markup(chat_id=call.message.chat.id, message_id=call.message.message_id, reply_markup=new_kb)
-        except Exception:
-            pass
+        _refresh_telegram_message_keyboard(call.message.chat.id, call.message.message_id, order_id, force=True)
         sync_order_telegram_keyboards(order_id, exclude_chat_id=call.message.chat.id, exclude_message_id=call.message.message_id)
 
         update_sheet_status(order_id, "Собран на складе", assembler=manager_name, manager=manager_name)
@@ -808,11 +851,7 @@ def _handle_callbacks_inner(call):
             pass
         persist_active_orders(order_id)
 
-        new_kb = make_warehouse_keyboard(order_id)
-        try:
-            bot.edit_message_reply_markup(chat_id=call.message.chat.id, message_id=call.message.message_id, reply_markup=new_kb)
-        except Exception:
-            pass
+        _refresh_telegram_message_keyboard(call.message.chat.id, call.message.message_id, order_id, force=True)
         sync_order_telegram_keyboards(order_id, exclude_chat_id=call.message.chat.id, exclude_message_id=call.message.message_id)
 
         update_sheet_status(order_id, "Оплачен и выдан", payment_type=pay_title, payment_method=pay_title, manager=manager_name)
@@ -1092,7 +1131,9 @@ def handle_admin_cmd(message):
     low_note = f"\n⚠️ <b>Низкий остаток на складе:</b> {len(low_items)} поз." if low_items else "\n✅ Остатки склада в норме."
     kb = tele_types.InlineKeyboardMarkup(row_width=1)
     kb.add(
-        tele_types.InlineKeyboardButton("👑 ОТКРЫТЬ АДМИН-ПАНЕЛЬ УПРАВЛЕНИЯ", web_app=tele_types.WebAppInfo(url=admin_app_url)),
+        tele_types.InlineKeyboardButton("👑 КАБИНЕТ АДМИНИСТРАТОРА (/staff)", web_app=tele_types.WebAppInfo(url=f"{render_url}/staff?v={ASSET_VERSION}")),
+        tele_types.InlineKeyboardButton("🚀 СОЗДАТЬ ЗАКАЗ (КАК КЛИЕНТ)", web_app=tele_types.WebAppInfo(url=f"{render_url}/app?v={ASSET_VERSION}&spec={WAREHOUSE_BASELINE_REVISION}")),
+        tele_types.InlineKeyboardButton("⚙️ Редактор прайса и смет", web_app=tele_types.WebAppInfo(url=admin_app_url)),
         tele_types.InlineKeyboardButton("📋 Монтажные карточки заказов (Админ / Бригадир)", callback_data="admin_mounting_cards"),
         tele_types.InlineKeyboardButton("📊 Скачать прайс и остатки Excel (.xlsx)", callback_data="admin_export_xlsx"),
         tele_types.InlineKeyboardButton("📈 Выгрузить аналитику заказов (.xlsx)", callback_data="admin_export_analytics"),
@@ -1173,6 +1214,90 @@ def handle_admin_document_restore(message):
         bot.reply_to(message, f"⚠️ Ошибка чтения JSON-файла: {e}")
 
 
+def _resolve_bot_user_role(tg_user_id) -> tuple[str, str]:
+    """Возвращает (role, display_name) для пользователя Telegram (ENV -> БД сотрудников -> partner)."""
+    from staff_env_roles import resolve_env_role_for_tg_id
+    env_rec = resolve_env_role_for_tg_id(tg_user_id)
+    if env_rec:
+        return env_rec["role"], env_rec["name"]
+    try:
+        from blueprints.shared import IOS_USERS_DB, load_ios_users, builtin_staff_accounts_live
+        from ios_auth_helpers import normalize_role
+        load_ios_users()
+        tid = str(tg_user_id)
+        for rec in list(builtin_staff_accounts_live().values()) + list(IOS_USERS_DB.values()):
+            if str(rec.get("id") or "").strip() == tid and not rec.get("blocked"):
+                r = normalize_role(rec.get("role"))
+                if r in ("admin", "warehouse", "foreman"):
+                    return r, str(rec.get("name") or r)
+    except Exception:
+        pass
+    return "partner", ""
+
+
+@bot.message_handler(commands=['myid', 'id'])
+def handle_myid_cmd(message):
+    tid = message.from_user.id
+    role, rname = _resolve_bot_user_role(tid)
+    role_labels = {
+        "admin": "👑 Администратор (владелец)",
+        "warehouse": "📦 Складской сотрудник",
+        "foreman": "👷 Бригадир",
+        "partner": "🤝 Клиент / B2B-партнёр",
+    }
+    extra = (
+        "\n\nОткройте рабочий кабинет командой /staff"
+        if role in ("admin", "warehouse", "foreman")
+        else "\n\nПередайте этот Telegram ID администратору, чтобы он добавил вас в кабинет склада или бригадира."
+    )
+    bot.send_message(
+        message.chat.id,
+        f"🆔 <b>Ваш Telegram ID:</b> <code>{tid}</code>\n"
+        f"👤 <b>Текущая роль:</b> {role_labels.get(role, role)}{extra}",
+        parse_mode="HTML",
+    )
+
+
+@bot.message_handler(commands=['staff', 'cabinet', 'work'])
+def handle_staff_cmd(message):
+    tid = message.from_user.id
+    role, rname = _resolve_bot_user_role(tid)
+    render_url = os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
+    staff_url = f"{render_url}/staff?v={ASSET_VERSION}"
+
+    if role not in ("admin", "warehouse", "foreman"):
+        bot.send_message(
+            message.chat.id,
+            f"🔐 <b>Рабочий кабинет сотрудников «МИШКА»</b>\n\n"
+            f"Ваш Telegram ID: <code>{tid}</code>\n"
+            f"Доступ к кабинету склада или бригадира выдаётся администратором. "
+            f"Перешлите этот ID руководителю для подключения учётной записи.",
+            parse_mode="HTML",
+        )
+        return
+
+    btn_titles = {
+        "admin": "👑 ОТКРЫТЬ КАБИНЕТ АДМИНИСТРАТОРА",
+        "warehouse": "📦 ОТКРЫТЬ КАБИНЕТ СКЛАДА",
+        "foreman": "👷 ОТКРЫТЬ КАБИНЕТ БРИГАДИРА",
+    }
+    role_desc = {
+        "admin": "Полное управление заказами, монтажными карточками, бригадирами, партнёрами и доступами.",
+        "warehouse": "Заказы на комплектацию, отметка собранных позиций и просмотр остатков склада.",
+        "foreman": "Назначенные монтажные карточки, маршруты, фиксация наличных и 5-этапный фотоотчёт.",
+    }
+    kb = tele_types.InlineKeyboardMarkup(row_width=1)
+    kb.add(tele_types.InlineKeyboardButton(btn_titles[role], web_app=tele_types.WebAppInfo(url=staff_url)))
+    bot.send_message(
+        message.chat.id,
+        f"<b>{btn_titles[role]}</b>\n"
+        f"👤 {rname or 'Сотрудник'} (<code>{tid}</code>)\n\n"
+        f"{role_desc[role]}",
+        parse_mode="HTML",
+        reply_markup=kb,
+    )
+
+
 @bot.message_handler(commands=['start'])
 def handle_start(message):
     text_parts = (message.text or "").strip().split(maxsplit=1)
@@ -1205,22 +1330,55 @@ def handle_start(message):
         if raw_ref:
             ref_q = f"&ref={raw_ref}"
     web_app_url = f"{render_url}/app?v={ASSET_VERSION}&spec={WAREHOUSE_BASELINE_REVISION}{ref_q}"
+    staff_url = f"{render_url}/staff?v={ASSET_VERSION}"
 
+    role, _ = _resolve_bot_user_role(message.from_user.id)
     inline_kb = tele_types.InlineKeyboardMarkup(row_width=1)
-    inline_kb.add(
-        tele_types.InlineKeyboardButton("🚀 НАЖМИТЕ СЮДА — ОТКРЫТЬ СКЛАД 📦", web_app=tele_types.WebAppInfo(url=web_app_url)),
-        tele_types.InlineKeyboardButton("📍 Где наш склад? (Маршрут Яндекс)", url=YANDEX_MAPS_URL),
-    )
 
-    caption_text = (
-        "👋 <b>Добро пожаловать на склад завода «МИШКА»!</b>\n\n"
-        "Здесь вы можете за 1 минуту собрать полную смету по обустройству скважины с актуальными ценами:\n"
-        "• <b>Кессоны «МИШКА»</b> (с частотным преобразователем или гидробаком Belamos)\n"
-        "• <b>Обустройство со скважинным адаптером</b>\n"
-        "• <b>Скважинные насосы и комплектующие</b>\n\n"
-        "🚚 <i>Доступен самовывоз со склада или доставка на объект!</i>\n\n"
-        "👇 <b>НАЖМИТЕ КНОПКУ НИЖЕ ДЛЯ ВХОДА В ПРИЛОЖЕНИЕ:</b>"
-    )
+    if role == "admin":
+        inline_kb.add(
+            tele_types.InlineKeyboardButton("🚀 СОЗДАТЬ ЗАКАЗ (КАК КЛИЕНТ) 📦", web_app=tele_types.WebAppInfo(url=web_app_url)),
+            tele_types.InlineKeyboardButton("👑 КАБИНЕТ АДМИНИСТРАТОРА (КАРТОЧКИ / ДОСТУПЫ)", web_app=tele_types.WebAppInfo(url=staff_url)),
+            tele_types.InlineKeyboardButton("📍 Где наш склад? (Маршрут Яндекс)", url=YANDEX_MAPS_URL),
+        )
+    elif role == "warehouse":
+        inline_kb.add(
+            tele_types.InlineKeyboardButton("📦 ОТКРЫТЬ КАБИНЕТ СКЛАДА", web_app=tele_types.WebAppInfo(url=staff_url)),
+            tele_types.InlineKeyboardButton("📍 Склад на карте (Яндекс)", url=YANDEX_MAPS_URL),
+        )
+    elif role == "foreman":
+        inline_kb.add(
+            tele_types.InlineKeyboardButton("👷 ОТКРЫТЬ КАБИНЕТ БРИГАДИРА", web_app=tele_types.WebAppInfo(url=staff_url)),
+            tele_types.InlineKeyboardButton("📍 Склад на карте (Яндекс)", url=YANDEX_MAPS_URL),
+        )
+    else:
+        inline_kb.add(
+            tele_types.InlineKeyboardButton("🚀 НАЖМИТЕ СЮДА — ОТКРЫТЬ СКЛАД 📦", web_app=tele_types.WebAppInfo(url=web_app_url)),
+            tele_types.InlineKeyboardButton("📍 Где наш склад? (Маршрут Яндекс)", url=YANDEX_MAPS_URL),
+        )
+
+    if role == "warehouse":
+        caption_text = (
+            "📦 <b>Рабочее место склада «МИШКА»</b>\n\n"
+            "Нажмите кнопку ниже, чтобы открыть очередь заказов на комплектацию, "
+            "отмечать собранные позиции и проверять складские остатки."
+        )
+    elif role == "foreman":
+        caption_text = (
+            "👷 <b>Рабочее место бригадира «МИШКА»</b>\n\n"
+            "Нажмите кнопку ниже, чтобы открыть назначенные монтажные карточки, "
+            "посмотреть комплектацию, зафиксировать наличные и загрузить фотоотчёт."
+        )
+    else:
+        caption_text = (
+            "👋 <b>Добро пожаловать на склад завода «МИШКА»!</b>\n\n"
+            "Здесь вы можете за 1 минуту собрать полную смету по обустройству скважины с актуальными ценами:\n"
+            "• <b>Кессоны «МИШКА»</b> (с частотным преобразователем или гидробаком Belamos)\n"
+            "• <b>Обустройство со скважинным адаптером</b>\n"
+            "• <b>Скважинные насосы и комплектующие</b>\n\n"
+            "🚚 <i>Доступен самовывоз со склада или доставка на объект!</i>\n\n"
+            "👇 <b>НАЖМИТЕ КНОПКУ НИЖЕ ДЛЯ ВХОДА В ПРИЛОЖЕНИЕ:</b>"
+        )
     try:
         bot.send_photo(message.chat.id, photo=WELCOME_BANNER_URL, caption=caption_text, reply_markup=inline_kb, parse_mode="HTML")
     except Exception:

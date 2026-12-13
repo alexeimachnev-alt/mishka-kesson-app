@@ -334,7 +334,7 @@ def _build_foreman_sheet(wb: openpyxl.Workbook, card: dict, st: dict, *, standal
     ws.views.sheetView[0].showGridLines = True
 
     ws.merge_cells("A1:E1")
-    ws["A1"] = f"МОНТАЖНАЯ КАРТОЧКА БРИГАДИРА — ЗАКАЗ № {card.get('order_number') or '—'} (БЕЗ ЦЕН ПОЗИЦИЙ)"
+    ws["A1"] = f"МОНТАЖНАЯ КАРТОЧКА БРИГАДИРА — ЗАКАЗ № {card.get('order_number') or '—'}"
     ws["A1"].font = st["f_title"]
     ws["A1"].fill = st["title_fill"]
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
@@ -398,7 +398,7 @@ def _build_foreman_sheet(wb: openpyxl.Workbook, card: dict, st: dict, *, standal
     # Section 1: Materials (NO PRICES)
     r_m = 11
     ws.merge_cells(f"A{r_m}:E{r_m}")
-    ws[f"A{r_m}"] = "1. МАТЕРИАЛЫ И ОБОРУДОВАНИЕ (КОМПЛЕКТАЦИЯ — БЕЗ ЦЕН ПОЗИЦИЙ)"
+    ws[f"A{r_m}"] = "1. МАТЕРИАЛЫ И ОБОРУДОВАНИЕ (КОМПЛЕКТАЦИЯ)"
     ws[f"A{r_m}"].font = st["f_sec"]
     ws[f"A{r_m}"].fill = st["sec_mat_fill"]
     ws[f"A{r_m}"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
@@ -433,7 +433,7 @@ def _build_foreman_sheet(wb: openpyxl.Workbook, card: dict, st: dict, *, standal
     # Section 2: Works (NO PRICES)
     r_w = r_m + 1
     ws.merge_cells(f"A{r_w}:E{r_w}")
-    ws[f"A{r_w}"] = "2. СОГЛАСОВАННЫЕ МОНТАЖНЫЕ И ЗЕМЛЯНЫЕ РАБОТЫ (БЕЗ ЦЕН ПОЗИЦИЙ)"
+    ws[f"A{r_w}"] = "2. СОГЛАСОВАННЫЕ МОНТАЖНЫЕ И ЗЕМЛЯНЫЕ РАБОТЫ"
     ws[f"A{r_w}"].font = st["f_sec"]
     ws[f"A{r_w}"].fill = st["sec_wrk_fill"]
     ws[f"A{r_w}"].alignment = Alignment(horizontal="left", vertical="center", indent=1)

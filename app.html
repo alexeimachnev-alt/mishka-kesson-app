@@ -5,6 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta name="mishka-bundle-spec" content="{{ bundle_spec_revision }}">
+  <meta name="theme-color" content="#090A0D">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="/manifest.json">
   <title>Склад МИШКА</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';" />
@@ -1338,21 +1343,32 @@
 
   <main class="app-shell">
 
-    <!-- СКРЫТОЕ ПОЛЕ БЫСТРОЙ ОТЛАДКИ (5 НАЖАТИЙ НА ЗАГОЛОВОК) -->
+    <!-- ВХОД АДМИНИСТРАТОРА (5 НАЖАТИЙ НА ЗАГОЛОВОК — ДЛЯ ПК / БРАУЗЕРА) -->
     <div id="secretDebugAuthBox" class="card" style="display:none; border-color:rgba(255,159,10,0.4);">
-      <div style="font-size:0.8rem; font-weight:600; color:var(--warning); margin-bottom:8px;">Резервный вход администратора (отладка):</div>
-      <div style="display:flex; gap:8px; align-items:center;">
-        <input type="number" id="secretDebugAdminIdInput" value="551209811" placeholder="Введите ID (551209811)" style="margin-bottom:0; flex:1;">
-        <button type="button" class="btn-add-pill" style="background:var(--warning); color:#090A0D;" onclick="confirmSecretDebugAuth()">Войти</button>
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <div style="font-size:0.82rem; font-weight:600; color:var(--warning);">Вход администратора (ПК / браузер)</div>
         <button type="button" class="sheet-close-btn" onclick="document.getElementById('secretDebugAuthBox').style.display='none'">✕</button>
+      </div>
+      <div class="grid-2" style="margin-bottom:8px;">
+        <input type="email" id="secretAdminEmailInput" value="alexeimachnev@icloud.com" placeholder="Email владельца" style="margin-bottom:0;">
+        <input type="password" id="secretAdminPassInput" placeholder="Пароль владельца" style="margin-bottom:0;" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmSecretDebugAuth();}">
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <input type="number" id="secretDebugAdminIdInput" value="551209811" placeholder="ID (551209811)" style="margin-bottom:0; width:130px; flex-shrink:0;">
+        <button type="button" class="btn-add-pill" style="flex:1; background:var(--warning); color:#090A0D;" onclick="confirmSecretDebugAuth()">Войти как администратор</button>
       </div>
     </div>
 
-    <!-- ПАНЕЛЬ ВЛАДЕЛЬЦА -->
+    <!-- ПАНЕЛЬ ВЛАДЕЛЬЦА (АДМИН МОЖЕТ ОФОРМЛЯТЬ ЗАКАЗЫ КАК КЛИЕНТ ИЛИ ОТКРЫТЬ КАБИНЕТ /staff) -->
     <div id="ownerAdminTopBar" style="display:none; margin-bottom:14px;">
-      <button type="button" id="btnToggleOwnerAdmin" class="admin-bar-btn" onclick="toggleOwnerAdminPanel(event)">
-        <span>👑 Управление и монтажные карточки</span>
-      </button>
+      <div class="grid-2">
+        <button type="button" id="btnToggleOwnerAdmin" class="admin-bar-btn" onclick="toggleOwnerAdminPanel(event)">
+          <span>👑 Прайс и карточки</span>
+        </button>
+        <a href="/staff" class="admin-bar-btn" style="text-decoration:none; border-color:rgba(10,132,255,0.38); background:rgba(10,132,255,0.12); color:#60A5FA;">
+          <span>📋 Кабинет (/staff)</span>
+        </a>
+      </div>
     </div>
 
     <!-- АДМИН-ПАНЕЛЬ ВЛАДЕЛЬЦА (6 ВКЛАДОК, ВКЛЮЧАЯ МОНТАЖНЫЕ КАРТОЧКИ) -->
@@ -3990,7 +4006,36 @@
       }
     }
 
-    function confirmSecretDebugAuth() {
+    async function confirmSecretDebugAuth() {
+      const emailInp = document.getElementById('secretAdminEmailInput');
+      const passInp = document.getElementById('secretAdminPassInput');
+      const email = emailInp ? emailInp.value.trim() : '';
+      const pass = passInp ? passInp.value.trim() : '';
+      if (email && pass) {
+        try {
+          const res = await fetch('/api/auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password: pass })
+          });
+          const resp = await res.json();
+          if (res.ok && resp.status === 'ok' && resp.data && resp.data.token) {
+            try { localStorage.setItem('mishka_auth_token', resp.data.token); } catch (e) {}
+            window.FORCED_OWNER_ID = OWNER_ADMIN_ID;
+            sessionStorage.setItem('mishka_owner_id', String(OWNER_ADMIN_ID));
+            document.getElementById('secretDebugAuthBox').style.display = 'none';
+            document.getElementById('ownerAdminTopBar').style.display = 'block';
+            openOwnerAdminPanel();
+            return;
+          } else {
+            alert(resp.message || 'Неверный email или пароль');
+            return;
+          }
+        } catch (e) {
+          alert('Ошибка входа: ' + e.message);
+          return;
+        }
+      }
       const inp = document.getElementById('secretDebugAdminIdInput');
       const enteredId = inp ? parseInt(inp.value.trim(), 10) : 0;
       if (enteredId === OWNER_ADMIN_ID) {
@@ -4000,7 +4045,7 @@
         document.getElementById('ownerAdminTopBar').style.display = 'block';
         openOwnerAdminPanel();
       } else {
-        alert('Неверный ID! Доступ разрешён только для администратора 551209811.');
+        alert('Введите пароль администратора или корректный ID 551209811.');
       }
     }
 
@@ -4154,9 +4199,29 @@
       if (!box || !c) return;
       const mats = c.materials || [];
       const wrks = c.works || [];
+      const asmItems = c.assembly_items || [];
       const pmVal = c.payment_method || 'Наличные';
       const collectTxt = c.is_cashless ? 'Оплата без нал' : (c.to_collect_text || '0 ₽');
       const officeTxt = c.is_cashless ? 'Оплата без нал' : (c.to_office_text || '0 ₽');
+      const collectedCnt = asmItems.filter(x => x.is_collected).length;
+
+      const asmHtml = asmItems.length ? `
+        <div style="background:var(--surface); padding:10px 12px; border-radius:12px; margin-bottom:10px; border:1px solid rgba(10,132,255,0.28);">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+            <span class="tabular" style="font-size:0.78rem; font-weight:700; color:#60A5FA;">СБОРКА НА СКЛАДЕ (${collectedCnt} / ${asmItems.length})</span>
+            ${!c.warehouse_confirmed
+              ? `<button type="button" class="btn-add-pill" style="min-height:32px; padding:0 10px; font-size:0.74rem;" onclick="confirmAdminOrderWarehouse('${c.order_number}')">Подтвердить на складе</button>`
+              : `<button type="button" class="btn-secondary" style="min-height:32px; padding:4px 10px; font-size:0.74rem;" onclick="collectAllAdminOrderItems('${c.order_number}')">Отметить всё</button>`}
+          </div>
+          <div style="max-height:220px; overflow-y:auto;">
+            ${asmItems.map(it => `
+              <label style="display:flex; align-items:center; gap:8px; padding:6px 0; border-bottom:1px solid var(--border); margin-bottom:0; cursor:pointer; color:var(--text); font-size:0.78rem;">
+                <input type="checkbox" ${it.is_collected ? 'checked' : ''} style="width:20px; height:20px; min-height:20px; margin:0; padding:0; accent-color:var(--success); -webkit-appearance:auto; appearance:auto; flex-shrink:0;" onchange="toggleAdminOrderItem('${c.order_number}', ${it.index}, this.checked)">
+                <span style="flex:1; min-width:0; ${it.is_collected ? 'text-decoration:line-through; color:var(--text-secondary);' : ''}">${it.name} <b class="tabular">(${it.qty} ${it.unit})</b></span>
+              </label>
+            `).join('')}
+          </div>
+        </div>` : '';
 
       const matRowsHtml = mats.length ? mats.map((m, i) => `
         <div style="display:flex; justify-content:space-between; gap:8px; padding:5px 0; border-bottom:1px solid var(--border); font-size:0.78rem;">
@@ -4181,6 +4246,7 @@
           <div><b>B2B-партнёр:</b> ${c.partner_name || '—'} · <b>Тел.:</b> ${c.partner_phone || '—'}</div>
           <div><b>Дата монтажа:</b> ${c.mounting_date || '—'}</div>
         </div>
+        ${asmHtml}
         <div style="background:var(--surface); padding:10px 12px; border-radius:12px; margin-bottom:10px; border:1px solid var(--border);">
           <div class="tabular" style="font-size:0.78rem; font-weight:700; color:#60A5FA; margin-bottom:6px;">1. МАТЕРИАЛЫ — ${Number(c.materials_sum || 0).toLocaleString('ru-RU')} ₽</div>
           ${matRowsHtml}
@@ -4219,12 +4285,76 @@
         </div>
         <div style="display:flex; flex-direction:column; gap:8px;">
           <button type="button" class="btn-submit" style="width:100%; background:var(--success); color:#090A0D;" onclick="saveAdminMountingCard('${c.order_number}')">Сохранить карточку</button>
+          <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:4px;">Сохранить карточку на компьютер (Администратор):</div>
           <div class="grid-2">
-            <button type="button" class="btn-secondary" onclick="downloadMountingCardExcel('${c.order_number}', 'admin')">Excel (Админ)</button>
-            <button type="button" class="btn-secondary" style="color:var(--warning);" onclick="downloadMountingCardExcel('${c.order_number}', 'foreman')">Excel (Бригадир)</button>
+            <button type="button" class="btn-secondary" onclick="downloadMountingCardFile('${c.order_number}', 'xlsx', 'admin')">📊 Скачать Excel</button>
+            <button type="button" class="btn-secondary" onclick="downloadMountingCardFile('${c.order_number}', 'pdf', 'admin')">📄 Скачать PDF</button>
+          </div>
+          <div style="font-size:0.74rem; color:var(--text-secondary); margin-top:2px;">Сохранить карточку для бригадира:</div>
+          <div class="grid-2">
+            <button type="button" class="btn-secondary" style="color:var(--warning);" onclick="downloadMountingCardFile('${c.order_number}', 'xlsx', 'foreman')">👷 Excel (Бригадир)</button>
+            <button type="button" class="btn-secondary" style="color:var(--warning);" onclick="downloadMountingCardFile('${c.order_number}', 'pdf', 'foreman')">👷 PDF (Бригадир)</button>
           </div>
         </div>
       `;
+    }
+
+    async function confirmAdminOrderWarehouse(orderId) {
+      try {
+        const res = await fetch('/api/admin/confirm_warehouse', {
+          method: 'POST',
+          headers: _getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ order_id: orderId })
+        });
+        const resp = await res.json();
+        if (res.ok && resp.status === 'ok') {
+          tgHapticImpact('light');
+          openAdminMountingCard(orderId);
+        } else {
+          alert(resp.message || 'Не удалось подтвердить заказ');
+        }
+      } catch (e) {
+        alert('Ошибка сети: ' + e.message);
+      }
+    }
+
+    async function toggleAdminOrderItem(orderId, itemIndex, checked) {
+      try {
+        const res = await fetch('/api/admin/toggle_item', {
+          method: 'POST',
+          headers: _getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ order_id: orderId, item_index: itemIndex, is_collected: Boolean(checked) })
+        });
+        const resp = await res.json();
+        if (res.ok && resp.status === 'ok') {
+          tgHapticSelection();
+          openAdminMountingCard(orderId);
+        } else {
+          alert(resp.message || 'Не удалось обновить позицию');
+          openAdminMountingCard(orderId);
+        }
+      } catch (e) {
+        alert('Ошибка сети: ' + e.message);
+      }
+    }
+
+    async function collectAllAdminOrderItems(orderId) {
+      try {
+        const res = await fetch(`/api/orders/${encodeURIComponent(orderId)}/pickup_collect_all`, {
+          method: 'POST',
+          headers: _getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({})
+        });
+        const resp = await res.json();
+        if (res.ok && resp.status === 'ok') {
+          tgHapticImpact('light');
+          openAdminMountingCard(orderId);
+        } else {
+          alert(resp.message || 'Не удалось отметить позиции');
+        }
+      } catch (e) {
+        alert('Ошибка сети: ' + e.message);
+      }
     }
 
     async function saveAdminMountingCard(orderId) {
@@ -4254,29 +4384,38 @@
       }
     }
 
-    async function downloadMountingCardExcel(orderId, viewMode) {
+    async function downloadMountingCardFile(orderId, fmt, viewMode) {
       try {
-        const q = viewMode === 'foreman' ? '?view=foreman' : '';
-        const res = await fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/mounting_card.xlsx${q}`, {
-          headers: _getAdminAuthHeaders()
+        const res = await fetch(`/api/v2/orders/${encodeURIComponent(orderId)}/mounting_card/download_link`, {
+          method: 'POST',
+          headers: _getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ format: fmt || 'xlsx', view: viewMode || 'admin' })
         });
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          alert('Не удалось скачать Excel: ' + (err.message || res.status));
+        const resp = await res.json().catch(() => ({}));
+        if (!res.ok || resp.status !== 'ok' || !resp.url) {
+          alert('Не удалось подготовить файл: ' + (resp.message || res.status));
           return;
         }
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = viewMode === 'foreman' ? `Карточка_бригадира_${orderId}.xlsx` : `Карточка_монтажа_${orderId}.xlsx`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 4000);
+        tgHapticImpact('light');
+        const tg = window.Telegram && window.Telegram.WebApp;
+        if (tg && typeof tg.openLink === 'function' && tg.initData) {
+          // В Telegram WebView открываем ссылку в системном браузере, чтобы файл сохранился на ПК/телефон
+          tg.openLink(resp.url);
+        } else {
+          const a = document.createElement('a');
+          a.href = resp.path || resp.url;
+          a.download = resp.filename || `card_${orderId}.${fmt || 'xlsx'}`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+        }
       } catch (e) {
         alert('Ошибка скачивания: ' + e.message);
       }
+    }
+
+    function downloadMountingCardExcel(orderId, viewMode) {
+      return downloadMountingCardFile(orderId, 'xlsx', viewMode);
     }
 
     function switchAdminSubTab(sub) {
@@ -5338,6 +5477,8 @@
     }
 
     initTelegramNativeChrome();
+    if ('serviceWorker' in navigator && !window.Telegram?.WebApp?.initData) { navigator.serviceWorker.register('/sw.js').catch(() => {}); }
+
 
     // === ЗАПУСК ПРИЛОЖЕНИЯ С УЧЕТОМ НАСТРОЕК ===
     syncTeslaEquipCards(); updateSegmentedThumb(currentOrderMode);

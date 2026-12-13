@@ -1,250 +1,57 @@
-# Гайд по интеграции iOS (Swift) и Android (Kotlin) с бэкендом ПК «МИШКА» (API v4)
+# Гайд по интеграции Android (Kotlin / Jetpack Compose) и iOS с бэкендом ПК «МИШКА» (API v5)
 
-Все существующие маршруты (`/api/auth/*`, `/api/ios/orders`, `/api/ios/create_order`, `/api/admin/toggle_item`, `/api/admin/remove_item`, `/api/admin/update_order`, `/api/admin/staff*`, `/api/ios/register_device`, `/health`) сохранены без изменений.
+Бэкенд полностью независим от Telegram (`TELEGRAM_DISABLED=1` поддерживается), работает на SQLite WAL и предоставляет единый REST API для Android-приложения, Android PWA (`/app` и `/staff`), iOS и Telegram Mini App.
 
-Ниже — готовые модели и методы для подключения новых функций **v3/v4**:
-1. **Сквозная привязка `Telegram ↔ iOS / Android`** (единые скидки, черновики и заказы).
-2. **Кэширование каталога по `catalog_version` и отображение складских остатков (`stock_map`)**.
-3. **Генерация КП в PDF с наценкой монтажника (`POST /api/quote/pdf`)**.
-4. **Облачные черновики смет (`GET/POST/DELETE /api/drafts`)**.
-5. **QR-код заказа для самовывоза со склада (`pickupQrURL` / `pickupPayload`)**.
+## 1. Готовый Kotlin-пакет в репозитории (`android_client/`)
 
----
+В папке `android_client/` лежат актуальные файлы, синхронизированные со всеми доработками бэкенда и дизайном Apple × Tesla:
+* `android_client/MishkaApiModels.kt` — модели данных (4 роли, `canCreateClientOrder`, заказы, монтажные карточки, материалы/работы, Excel/PDF download link, 5-этапный фотоотчёт, наличные, модерация партнёров, склад).
+* `android_client/MishkaApiService.kt` — полный Retrofit 2 интерфейс ко всем маршрутам API v5.
+* `android_client/MishkaTheme.kt` — Material 3 Dark-First тема (`#090A0D`, `#14161B`, `#0A84FF`, `tnum` tabular numerals).
+* `android_client/MishkaRoleNavigation.kt` — ролевая навигация (включая вкладку **«Новый заказ»** для администратора, чтобы админ мог оформлять заказы как клиент).
 
-## 1. Обзор новых и обновлённых эндпоинтов
+## 2. Матрица 4 ролей (контроль строго на сервере)
 
-| Метод | Путь | Назначение |
-| :--- | :--- | :--- |
-| `GET` | `/api/config?user_id=...&email=...&version=N` | Возвращает `catalog_version`, `stock_map`, `linked`, `personal_modifier`, `cat_modifiers` и `config`. Если `version == catalog_version`, возвращает `not_modified: true` (экономия LTE-трафика). |
-| `POST` | `/api/auth/telegram_link/create` | Создаёт одноразовый код и `deep_link` (`https://t.me/<bot>?start=link_<CODE>`) для привязки Telegram к мобильному профилю. |
-| `GET` | `/api/auth/telegram_link/status` | Проверяет статус привязки (`linked.telegram_ids`, `linked.emails`, `linked.phones`) и актуальную скидку. |
-| `POST` | `/api/quote/pdf` | Генерирует PDF-КП для конечного клиента с наценкой монтажника (`margin_mode`: `"none"` / `"percent"` / `"fixed"`). |
-| `GET/POST` | `/api/drafts` | Список и сохранение облачных черновиков смет (общих для iOS, Android и Telegram). |
-| `DELETE` | `/api/drafts/<draft_id>` | Удаление черновика. |
-| `GET` | `/api/orders/<order_id>/qr.svg` | Векторный QR-код заказа для самовывоза со склада. |
-| `GET` | `/api/orders/<order_id>/pickup_card` | Карточка заказа при сканировании QR-кода на складе. |
+| Роль | Оформление заказа как клиент | Сборка на складе | Монтажные карточки (Excel/PDF) | Фотоотчёт и наличные | Финансы / Партнёры |
+|---|:---:|:---:|:---:|:---:|:---:|
+| **`admin`** | **Да** (`canCreateClientOrder=true`) | Да | Полная (админ + бригадир) | Просмотр + подтверждение | Полный доступ |
+| **`warehouse`** | Нет | Да (без цен и сумм) | Нет | Нет | Нет |
+| **`foreman`** | Нет | Нет | Только назначенные (комплектация + итог/безнал) | Загрузка 5 этапов + отчёт о наличных | Нет |
+| **`partner`** | Да (после одобрения админом) | Нет | Нет | Нет | Только свои заказы |
 
----
+## 3. Авторизация и безопасность
 
-## 2. Готовый код для iOS (Swift / SwiftUI)
+* **Регистрация B2B-партнёра:** `POST /api/auth/send_email_code` (6-значный код через Brevo в SQLite, кулдаун 45 сек., блокировка после 5 ошибок) → `POST /api/auth/verify_email_code` (всегда роль `partner`, статус `pending` до одобрения админом).
+* **Вход:** `POST /api/auth/login` → возвращает `token` (`mk2_...`, хранится в `auth_sessions` в виде SHA-256 хеша).
+* **Старт Android-приложения:** `GET /api/android/bootstrap` (с заголовком `Authorization: Bearer <token>`) возвращает актуальный профиль, права (`canCreateClientOrder`, `canManageOrders`, `canViewMountingCards`) и версию каталога.
+* **Выход:** `POST /api/auth/logout` отзывает сессионный токен на сервере.
 
-### Модели данных (`MishkaV4Models.swift`)
+## 4. Ключевые эндпоинты Android API
 
-```swift
-import Foundation
+| Метод | Маршрут | Назначение |
+|---|---|---|
+| `GET` | `/api/android/bootstrap` | Профиль, права, версии, флаги фич |
+| `GET` | `/api/android/orders` | Список заказов с ролевой фильтрацией (цены вырезаны для `warehouse`/`foreman`) |
+| `POST` | `/api/android/create_order` | Создание заказа (поддерживает `Idempotency-Key`; доступно `admin` как клиенту и одобренному `partner`) |
+| `POST` | `/api/admin/confirm_warehouse` | Подтверждение заказа на складе (резерв) |
+| `POST` | `/api/admin/toggle_item` | Атомарная отметка позиции при сборке (`_rev` + per-order lock) |
+| `POST` | `/api/orders/<id>/pickup_collect_all` | Отметить все позиции собранными |
+| `GET` | `/api/admin/stock` | Остатки склада (`admin` и `warehouse`) |
+| `GET/POST` | `/api/v2/orders/<id>/mounting_card` | Монтажная карточка (отдельно `materials` и `works`, `is_cashless`, `to_collect_text`, `to_office_text`, `Оплата без нал`) |
+| `GET` | `/api/v2/orders/<id>/mounting_card.xlsx` | Скачивание карточки в Excel (`?view=admin` или `?view=foreman`) |
+| `GET` | `/api/v2/orders/<id>/mounting_card.pdf` | Скачивание карточки в PDF A4 (`?view=admin` или `?view=foreman`) |
+| `POST` | `/api/v2/orders/<id>/mounting_card/download_link` | Временная ссылка `/api/v2/downloads/<token>` для сохранения файла на устройство |
+| `GET` | `/api/v2/admin/foremen` | Список бригадиров (из `FOREMAN_TG_IDS` + БД) |
+| `POST` | `/api/v2/orders/<id>/assign_foreman` | Назначение бригадира на заказ |
+| `POST` | `/api/v2/media/upload` | Загрузка фотоотчёта (`multipart/form-data`: `file`, `order_id`, `stage`, `comment`) |
+| `GET` | `/api/v2/orders/<id>/photos` | Список фотографий по заказу |
+| `POST` | `/api/v2/orders/<id>/cash_report` | Фиксация наличных бригадиром (`pending_confirmation`) |
+| `POST` | `/api/v2/orders/<id>/cash_report/<rid>/confirm` | Подтверждение получения наличных администратором |
+| `GET/POST` | `/api/v2/admin/partners`, `.../<id>/approve`, `.../reject` | Модерация заявок B2B-партнёров |
+| `POST` | `/api/android/register_device` | Регистрация FCM-токена Android для push-уведомлений |
 
-// MARK: - Привязка Telegram
-struct TelegramLinkCreateResponse: Codable {
-    let status: String
-    let code: String?
-    let deepLink: String?
-    let expiresIn: Int?
-    let message: String?
+## 5. Быстрый запуск на Android уже сейчас (PWA без Google Play)
 
-    enum CodingKeys: String, CodingKey {
-        case status, code, message
-        case deepLink = "deep_link"
-        case expiresIn = "expires_in"
-    }
-}
-
-struct LinkedIdentities: Codable {
-    let telegramIds: [String]
-    let userIds: [String]
-    let emails: [String]
-    let phones: [String]
-
-    enum CodingKeys: String, CodingKey {
-        case emails, phones
-        case telegramIds = "telegram_ids"
-        case userIds = "user_ids"
-    }
-}
-
-struct TelegramLinkStatusResponse: Codable {
-    let status: String
-    let linked: LinkedIdentities?
-    let personalModifier: Double?
-    let catModifiers: [String: Double]?
-
-    enum CodingKeys: String, CodingKey {
-        case status, linked
-        case personalModifier = "personal_modifier"
-        case catModifiers = "cat_modifiers"
-    }
-}
-
-// MARK: - Остатки склада (из /api/config -> stock_map)
-struct StockItemInfo: Codable {
-    let stockQty: Double
-    let reservedQty: Double
-    let availableQty: Double
-    let minStock: Double
-    let tracked: Bool
-
-    enum CodingKeys: String, CodingKey {
-        case tracked
-        case stockQty = "stock_qty"
-        case reservedQty = "reserved_qty"
-        case availableQty = "available_qty"
-        case minStock = "min_stock"
-    }
-}
-
-// MARK: - Облачные черновики смет
-struct ClientDraft: Codable, Identifiable {
-    var id: String { draftId }
-    let draftId: String
-    let title: String
-    let updatedAt: String
-    let totalSum: Double
-    let itemsCount: Int
-
-    enum CodingKeys: String, CodingKey {
-        case title
-        case draftId = "draft_id"
-        case updatedAt = "updated_at"
-        case totalSum = "total_sum"
-        case itemsCount = "items_count"
-    }
-}
-
-struct DraftsListResponse: Codable {
-    let status: String
-    let drafts: [ClientDraft]?
-}
-```
-
-### Методы сетевого клиента (`MishkaAPIClient+V4.swift`)
-
-```swift
-import UIKit
-
-extension MishkaAPIClient {
-    /// 1. Запросить deep-link и открыть Telegram для привязки аккаунта
-    func linkTelegramAccount(bearerToken: String) async throws -> TelegramLinkCreateResponse {
-        var req = URLRequest(url: baseURL.appendingPathComponent("/api/auth/telegram_link/create"))
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer \(bearerToken)", forHTTPHeaderField: "Authorization")
-        req.httpBody = Data("{}".utf8)
-
-        let (data, _) = try await URLSession.shared.data(for: req)
-        let decoded = try JSONDecoder().decode(TelegramLinkCreateResponse.self, from: data)
-        if let link = decoded.deepLink, let url = URL(string: link) {
-            await MainActor.run {
-                UIApplication.shared.open(url)
-            }
-        }
-        return decoded
-    }
-
-    /// 2. Скачать коммерческое предложение в PDF с маржой монтажника
-    func downloadQuotePDF(payload: [String: Any]) async throws -> URL {
-        var req = URLRequest(url: baseURL.appendingPathComponent("/api/quote/pdf"))
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
-
-        let (data, _) = try await URLSession.shared.data(for: req)
-        let tmpURL = FileManager.default.temporaryDirectory.appendingPathComponent("KP_Mishka.pdf")
-        try data.write(to: tmpURL)
-        return tmpURL
-    }
-}
-```
-
-*(Примечание: в existing модели `OrderDTO` можно добавить опциональные поля `let pickupQrURL: String?` и `let pickupPayload: String?` — бэкенд уже отдаёт их в `/api/ios/orders`.)*
-
----
-
-## 3. Готовый код для Android (Kotlin / Retrofit / Jetpack Compose)
-
-### Модели данных (`MishkaV4Models.kt`)
-
-```kotlin
-package ru.mishka.kesson.data.model
-
-import com.google.gson.annotations.SerializedName
-
-data class TelegramLinkCreateResponse(
-    val status: String,
-    val code: String?,
-    @SerializedName("deep_link") val deepLink: String?,
-    @SerializedName("expires_in") val expiresIn: Int?,
-    val message: String?
-)
-
-data class LinkedIdentities(
-    @SerializedName("telegram_ids") val telegramIds: List<String> = emptyList(),
-    @SerializedName("user_ids") val userIds: List<String> = emptyList(),
-    val emails: List<String> = emptyList(),
-    val phones: List<String> = emptyList()
-)
-
-data class TelegramLinkStatusResponse(
-    val status: String,
-    val linked: LinkedIdentities?,
-    @SerializedName("personal_modifier") val personalModifier: Double?,
-    @SerializedName("cat_modifiers") val catModifiers: Map<String, Double>?
-)
-
-data class StockItemInfo(
-    @SerializedName("stock_qty") val stockQty: Double,
-    @SerializedName("reserved_qty") val reservedQty: Double,
-    @SerializedName("available_qty") val availableQty: Double,
-    @SerializedName("min_stock") val minStock: Double,
-    val tracked: Boolean
-)
-
-data class ClientDraft(
-    @SerializedName("draft_id") val draftId: String,
-    val title: String,
-    @SerializedName("updated_at") val updatedAt: String,
-    @SerializedName("total_sum") val totalSum: Double,
-    @SerializedName("items_count") val itemsCount: Int
-)
-```
-
-### Retrofit-интерфейс и запуск Telegram deep-link (`MishkaV4Api.kt`)
-
-```kotlin
-package ru.mishka.kesson.data.api
-
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import okhttp3.ResponseBody
-import retrofit2.http.*
-import ru.mishka.kesson.data.model.*
-
-interface MishkaV4Api {
-    @POST("/api/auth/telegram_link/create")
-    suspend fun createTelegramLink(
-        @Header("Authorization") bearer: String,
-        @Body body: Map<String, String> = emptyMap()
-    ): TelegramLinkCreateResponse
-
-    @GET("/api/auth/telegram_link/status")
-    suspend fun getTelegramLinkStatus(
-        @Header("Authorization") bearer: String
-    ): TelegramLinkStatusResponse
-
-    @POST("/api/quote/pdf")
-    suspend fun downloadQuotePdf(
-        @Body payload: Map<String, @JvmSuppressWildcards Any>
-    ): ResponseBody
-
-    @GET("/api/drafts")
-    suspend fun getDrafts(
-        @Header("Authorization") bearer: String
-    ): Map<String, Any>
-}
-
-fun openTelegramLinkIntent(context: Context, deepLink: String) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLink)).apply {
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    context.startActivity(intent)
-}
-```
+В сервер добавлены `/manifest.json` и `/sw.js`:
+1. Откройте `https://mishka-kesson-app.onrender.com/app` (для заказов) или `.../staff` (для склада/бригадира/админа) в Chrome на Android.
+2. Нажмите **Меню (⋮) → Установить приложение** — появится иконка на рабочем столе в полноэкранной тёмной теме `#090A0D` с быстрыми ярлыками «Новый заказ» и «Кабинет».

@@ -1,0 +1,24 @@
+{
+  "name": "ПК «МИШКА» — Склад и Монтаж",
+  "short_name": "МИШКА",
+  "description": "Калькулятор смет, заказы, складская комплектация и монтажные карточки ПК «МИШКА»",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090A0D",
+  "theme_color": "#090A0D",
+  "lang": "ru",
+  "shortcuts": [
+    {
+      "name": "Новый заказ (Конфигуратор)",
+      "short_name": "Новый заказ",
+      "url": "/app"
+    },
+    {
+      "name": "Кабинет сотрудника (Склад / Бригадир / Админ)",
+      "short_name": "Кабинет",
+      "url": "/staff"
+    }
+  ]
+}
