@@ -442,6 +442,8 @@
             <div style="font-size:0.78rem; color:var(--text-secondary); line-height:1.5;">
               1. Попросите сотрудника отправить боту команду <code>/myid</code> и переслать вам числовой ID.<br>
               2. В Render → <b>Environment</b> добавьте или обновите переменные:<br>
+              • <code>ADMIN_TG_IDS</code> = <code>111111111:Владелец 2,222222222:Владелец 3</code> — дополнительные владельцы с полными правами.<br>
+              • Либо используйте уже поддерживаемые <code>SECOND_ADMIN_CHAT_ID</code> и <code>THIRD_ADMIN_CHAT_ID</code>.<br>
               • <code>WAREHOUSE_TG_IDS</code> = <code>840231919:Кладовщик 1,840231920:Кладовщик 2</code><br>
               • <code>FOREMAN_TG_IDS</code> = <code>111222333:Иван,444555666:Сергей</code><br>
               3. После перезапуска сотрудник нажимает <code>/start</code> или <code>/staff</code> и сразу попадает в свой кабинет.
@@ -616,9 +618,11 @@
         document.getElementById('btnLogout').classList.remove('hidden');
       }
 
-      document.getElementById('viewWarehouse').classList.toggle('hidden', role !== 'warehouse');
-      document.getElementById('viewForeman').classList.toggle('hidden', role !== 'foreman');
-      document.getElementById('viewAdmin').classList.toggle('hidden', role !== 'admin');
+      const isAdmin = role === 'admin';
+      // Владелец работает в одном кабинете: администрирование + склад + монтажи.
+      document.getElementById('viewWarehouse').classList.toggle('hidden', !(role === 'warehouse' || isAdmin));
+      document.getElementById('viewForeman').classList.toggle('hidden', !(role === 'foreman' || isAdmin));
+      document.getElementById('viewAdmin').classList.toggle('hidden', !isAdmin);
 
       const urlOrder = new URLSearchParams(window.location.search).get('order') || '';
       if (role === 'warehouse') {
@@ -627,6 +631,8 @@
         loadForemanOrders(urlOrder);
       } else if (role === 'admin') {
         loadAdminWorkspace(urlOrder);
+        loadWarehouseOrders(urlOrder);
+        loadForemanOrders(urlOrder);
       }
     }
 
@@ -1312,7 +1318,7 @@
         : `<div style="font-size:0.78rem; color:var(--text-secondary);">${emptyTxt}</div>`;
       box.innerHTML = `
         <div class="sub-box">
-          <div style="font-size:0.78rem; font-weight:700; color:#60A5FA; margin-bottom:6px;">👑 Администратор (ADMIN_CHAT_ID)</div>
+          <div style="font-size:0.78rem; font-weight:700; color:#60A5FA; margin-bottom:6px;">👑 Владельцы / администраторы</div>
           ${fmtList(d.admin, 'Не задан')}
         </div>
         <div class="sub-box">

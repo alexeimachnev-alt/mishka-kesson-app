@@ -89,7 +89,14 @@ def get_env_staff_directory() -> dict[str, list[dict]]:
     owner_digits = "".join(ch for ch in main_owner if ch.isdigit())
     if owner_digits:
         admin_entries.append({"id": owner_digits, "name": "Владелец (Администратор)", "source": "env"})
-    admin_entries.extend(_parse_id_list(os.getenv("ADMIN_TG_IDS", ""), "Администратор"))
+    admin_entries.extend(_parse_id_list(os.getenv("ADMIN_TG_IDS", ""), "Владелец"))
+    # Совместимость с уже используемыми проектом переменными уведомлений владельцев.
+    # Читаем только явно заданные значения: не превращаем старые fallback-ID в владельцев.
+    for env_name, label in (("SECOND_ADMIN_CHAT_ID", "Владелец 2"), ("THIRD_ADMIN_CHAT_ID", "Владелец 3")):
+        raw_id = (os.getenv(env_name) or "").strip()
+        digits = "".join(ch for ch in raw_id if ch.isdigit())
+        if digits:
+            admin_entries.append({"id": digits, "name": label, "source": "env"})
 
     warehouse_entries = _parse_id_list(os.getenv("WAREHOUSE_TG_IDS", ""), "Склад")
     warehouse_entries.extend(_collect_indexed_env_ids("WAREHOUSE", "Склад", max_slots=5))
@@ -188,7 +195,7 @@ def get_env_roles_summary() -> dict:
         "warehouse": directory["warehouse"],
         "foreman": directory["foreman"],
         "env_vars_guide": {
-            "admin": ["ADMIN_CHAT_ID", "ADMIN_TG_IDS"],
+            "admin": ["ADMIN_CHAT_ID", "ADMIN_TG_IDS", "SECOND_ADMIN_CHAT_ID", "THIRD_ADMIN_CHAT_ID"],
             "warehouse": ["WAREHOUSE_TG_IDS", "WAREHOUSE_1_TG_ID", "WAREHOUSE_2_TG_ID"],
             "foreman": ["FOREMAN_TG_IDS", "FOREMAN_1_TG_ID", "FOREMAN_2_TG_ID"],
         },

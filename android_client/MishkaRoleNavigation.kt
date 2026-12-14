@@ -5,8 +5,8 @@ import ru.mishka.kesson.data.model.UserProfileDto
 
 /**
  * Конфигурация нижних вкладок Android-приложения по роли пользователя.
- * - ADMIN сохраняет вкладку «Новый заказ» (работает как клиент в конфигураторе) +
- *   управление заказами/карточками и модерацию партнёров.
+ * - ADMIN получает полный набор владельца: новый заказ, заказы/карточки,
+ *   очередь и остатки склада, монтажи и модерацию партнёров.
  * - WAREHOUSE видит только сборку и остатки (без цен и финансов).
  * - FOREMAN видит только назначенные монтажные карточки, фотоотчёт и фиксацию наличных.
  * - PARTNER видит конфигуратор, свои заказы и черновики/КП.
@@ -33,7 +33,9 @@ object MishkaRoleNavigation {
             MishkaRole.ADMIN -> listOf(
                 NavTabItem(ROUTE_CONFIGURATOR, "Новый заказ", "add_shopping_cart"),
                 NavTabItem(ROUTE_ADMIN_CARDS, "Карточки", "assignment"),
+                NavTabItem(ROUTE_WAREHOUSE_QUEUE, "Сборка", "checklist"),
                 NavTabItem(ROUTE_WAREHOUSE_STOCK, "Склад", "inventory_2"),
+                NavTabItem(ROUTE_FOREMAN_JOBS, "Монтажи", "engineering"),
                 NavTabItem(ROUTE_ADMIN_PARTNERS, "Партнёры", "verified_user")
             )
             MishkaRole.WAREHOUSE -> listOf(
