@@ -48,7 +48,7 @@ def detect_highway_zone(order: dict) -> str:
         (["новорязан", "раменск", "жуковск", "люберц", "бронниц", "воскресенск", "коломн", "егорьев"], "Новорязанское / Егорьевское ш. (ЮВ)"),
         (["симферопол", "кашир", "подольск", "домодедов", "чехов", "серпухов", "видн", "ступин"], "Симферопольское / Каширское ш. (Юг)"),
         (["киевск", "минск", "можайск", "одинцов", "наро-фоминск", "апрелев", "троицк", "коммунарк"], "Киевское / Минское ш. (ЮЗ / Запад)"),
-        (["новориж", "волоколам", "ленинград", "истр", "красногорск", "солнечногорск", "клин", "химк", "зеленоград"], "Новорижское / Волоколамское / Ленинградское ш. (СЗ)" if False else "Новорижское / Ленинградское ш. (СЗ)"),
+        (["новориж", "волоколам", "ленинград", "истр", "красногорск", "солнечногорск", "клин", "химк", "зеленоград"], "Новорижское / Ленинградское ш. (СЗ)"),
     ]
     for kws, zone in keyword_rules:
         if any(kw in addr for kw in kws):
@@ -98,6 +98,10 @@ def assign_dispatch_slot(
     if not oid:
         raise ValueError("Укажите номер заказа")
     s_date = str(scheduled_date or "").strip() or datetime.date.today().isoformat()
+    try:
+        datetime.date.fromisoformat(s_date)
+    except ValueError:
+        raise ValueError("Некорректный формат даты (ожидается ГГГГ-ММ-ДД)")
     zone = str(highway_zone or "").strip() or (detect_highway_zone(order_obj) if order_obj else HIGHWAY_ZONES[0])
     now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -119,6 +123,16 @@ def assign_dispatch_slot(
         )
         row = conn.execute("SELECT * FROM dispatch_slots WHERE order_id = ?", (oid,)).fetchone()
         return dict(row)
+
+
+def unassign_dispatch_slot(order_id: str) -> bool:
+    init_db_and_migrate()
+    oid = str(order_id or "").strip()
+    if not oid:
+        return False
+    with db_session() as conn:
+        cur = conn.execute("DELETE FROM dispatch_slots WHERE order_id = ?", (oid,))
+        return cur.rowcount > 0
 
 
 def build_dispatch_board(orders_map: dict, *, date_from: str = "", days: int = 7) -> dict:
@@ -143,6 +157,7 @@ def build_dispatch_board(orders_map: dict, *, date_from: str = "", days: int = 7
             "weekday": ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"][datetime.date.fromisoformat(d).weekday()],
             "slots": [],
             "consolidation_hints": [],
+            "consolidated_zones": [],
         }
         for d in day_keys
     }
@@ -155,22 +170,46 @@ def build_dispatch_board(orders_map: dict, *, date_from: str = "", days: int = 7
         if st == "cancelled":
             continue
 
+        raw = order.get("raw_data") or {}
         slot = slots_by_oid.get(str(oid))
         auto_zone = detect_highway_zone(order)
+        lat = order.get("delivery_lat") if order.get("delivery_lat") is not None else raw.get("delivery_lat")
+        lon = order.get("delivery_lon") if order.get("delivery_lon") is not None else raw.get("delivery_lon")
+        geopoint = ""
+        nav_url = str(order.get("yandex_navi_url") or raw.get("yandex_navi_url") or "").strip()
+        try:
+            if lat is not None and lon is not None and str(lat).strip() != "" and str(lon).strip() != "":
+                lf, lof = float(lat), float(lon)
+                geopoint = f"{lf:.6f}, {lof:.6f}"
+                if not nav_url:
+                    nav_url = f"https://yandex.ru/navi?whatshere%5Bpoint%5D={lof},{lf}&whatshere%5Bzoom%5D=16"
+        except (TypeError, ValueError):
+            pass
+
+        end_client = str(order.get("end_client_name") or raw.get("end_client_name") or raw.get("customer_name") or "").strip()
         card = {
             "order_id": str(oid),
             "client_name": str(order.get("client_name", "Заказчик")),
+            "end_client_name": end_client,
             "phone": str(order.get("phone", "")),
+            "customer_phone": str(order.get("customer_phone") or raw.get("customer_phone") or ""),
             "status": st,
             "total_sum": float(order.get("total_sum", 0) or 0),
             "delivery_type": str(order.get("delivery_type", "")),
+            "delivery_address": str(order.get("delivery_address") or raw.get("delivery_address") or ""),
             "delivery_info": str(order.get("delivery_info", "")),
+            "geopoint": geopoint,
+            "yandex_navi_url": nav_url,
+            "has_goods": bool(order.get("has_goods", True)),
             "has_works": bool(order.get("has_works", order.get("is_works", False))),
-            "distance_km": order.get("delivery_distance_km") or (order.get("raw_data") or {}).get("delivery_distance_km"),
+            "warehouse_confirmed": bool(order.get("warehouse_confirmed", False)),
+            "assigned_foreman_id": str(order.get("assigned_foreman_id") or ""),
+            "assigned_foreman_name": str(order.get("assigned_foreman_name") or ""),
+            "distance_km": order.get("delivery_distance_km") or raw.get("delivery_distance_km"),
             "highway_zone": (slot or {}).get("highway_zone") or auto_zone,
             "scheduled_date": (slot or {}).get("scheduled_date") or "",
             "time_slot": (slot or {}).get("time_slot") or "09:00-13:00",
-            "vehicle_or_crew": (slot or {}).get("vehicle_or_crew") or "",
+            "vehicle_or_crew": (slot or {}).get("vehicle_or_crew") or str(order.get("assigned_foreman_name") or ""),
             "trip_group": (slot or {}).get("trip_group") or "",
             "dispatch_note": (slot or {}).get("dispatch_note") or "",
         }
@@ -180,18 +219,40 @@ def build_dispatch_board(orders_map: dict, *, date_from: str = "", days: int = 7
         elif not slot and st in ("active", "in_assembly", "completed", "assembled"):
             unscheduled.append(card)
 
+    # Сортируем нераспределённые: сначала собранные/готовые к выезду, затем по ID убыв.
+    unscheduled.sort(
+        key=lambda x: (
+            0 if x["status"] in ("completed", "assembled") else 1,
+            -(int(x["order_id"]) if x["order_id"].isdigit() else 0),
+        )
+    )
+
     # Анализируем совпадения по направлениям в один день (подсказка логисту объединить рейс)
+    zone_opportunities = {}
     for d, day_obj in days_data.items():
         day_obj["slots"].sort(key=lambda x: (x["highway_zone"], x["time_slot"]))
-        zone_counts = {}
+        zone_groups = {}
         for c in day_obj["slots"]:
             z = c["highway_zone"]
             if z != "Самовывоз со склада":
-                zone_counts[z] = zone_counts.get(z, 0) + 1
-        for z, cnt in zone_counts.items():
-            if cnt >= 2:
+                zone_groups.setdefault(z, []).append(c)
+        for z, grp in zone_groups.items():
+            for c in grp:
+                c["same_zone_day_count"] = len(grp)
+            # Записываем активный рейс по шоссе для подсказок нераспределённым заказам
+            zone_opportunities.setdefault(z, []).append({
+                "scheduled_date": d,
+                "weekday": day_obj["weekday"],
+                "time_slot": grp[0]["time_slot"],
+                "vehicle_or_crew": grp[0]["vehicle_or_crew"],
+                "trip_group": grp[0]["trip_group"] or f"Рейс {d[5:]} · {z.split('(')[0].strip()}",
+                "orders_count": len(grp),
+                "order_ids": [x["order_id"] for x in grp],
+            })
+            if len(grp) >= 2:
+                day_obj["consolidated_zones"].append(z)
                 day_obj["consolidation_hints"].append(
-                    f"🚚 {z}: {cnt} заказа в один день — можно объединить в один рейс!"
+                    f"🚚 {z}: {len(grp)} заказа в один день — можно объединить в общий рейс!"
                 )
 
     return {
@@ -199,4 +260,5 @@ def build_dispatch_board(orders_map: dict, *, date_from: str = "", days: int = 7
         "days": [days_data[d] for d in day_keys],
         "unscheduled": unscheduled,
         "highway_zones": HIGHWAY_ZONES,
+        "zone_opportunities": zone_opportunities,
     }

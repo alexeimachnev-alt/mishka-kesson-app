@@ -103,7 +103,7 @@ let currentOrderMode = 'materials';
       const needsWorksAddress = includeWorks || currentOrderMode === 'works' || currentOrderMode === 'combined';
 
       if (custPhoneBox) {
-        custPhoneBox.style.display = (currentOrderMode === 'works' || currentOrderMode === 'combined') ? 'block' : 'none';
+        custPhoneBox.style.display = (currentOrderMode === 'works' || currentOrderMode === 'combined' || isDelivery) ? 'block' : 'none';
       }
 
       if (currentOrderMode === 'combined') {
@@ -1281,6 +1281,7 @@ let currentOrderMode = 'materials';
         const name = document.getElementById('contactName').value.trim() || 'Монтажник';
         const contactCompanyEl = document.getElementById('contactCompany');
         const company = contactCompanyEl ? contactCompanyEl.value.trim() : '';
+        const customerName = (document.getElementById('customerName')?.value || '').trim();
         const customerPhone = (document.getElementById('customerPhone')?.value || '').trim();
 
         let deliveryDetails = '';
@@ -1400,10 +1401,13 @@ let currentOrderMode = 'materials';
           works_items: worksItemsPayload,
           lang: lang,
           client_name: name,
+          partner_name: name,
           worker_name: name,
+          end_client_name: customerName,
+          customer_name: customerName,
           company: company,
           phone: phone,
-          customer_phone: wantWorks ? customerPhone : '',
+          customer_phone: customerPhone,
           delivery_type: deliveryType,
           delivery_info: deliveryDetails,
           charge_delivery_fee: chargeDelivery,
@@ -1463,9 +1467,12 @@ let currentOrderMode = 'materials';
           document.getElementById('receipt-id').innerText = 'Заказ #' + resp.order_id;
           document.getElementById('receipt-total').innerText = (resp.total || finalTotalAmount).toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
 
-          let detHtml = `<p><b>👤 Контактное лицо:</b> ${name}</p><p><b>🆔 Telegram ID:</b> <code>${tgUserId || 'Не определен'}</code></p><p><b>📞 Телефон для связи:</b> ${phone}</p>`;
-          if (wantWorks && customerPhone) {
-            detHtml += `<p><b>📱 Телефон заказчика (на объекте):</b> ${customerPhone}</p>`;
+          let detHtml = `<p><b>🏢 Партнёр / контакт:</b> ${name}</p><p><b>🆔 Telegram ID:</b> <code>${tgUserId || 'Не определен'}</code></p><p><b>📞 Телефон партнёра:</b> ${phone}</p>`;
+          if (customerName) {
+            detHtml += `<p><b>🏠 Клиент (на объекте):</b> ${customerName}</p>`;
+          }
+          if (customerPhone) {
+            detHtml += `<p><b>📱 Телефон клиента (на объекте):</b> ${customerPhone}</p>`;
           }
           if (company) detHtml += `<p><b>Компания:</b> ${company}</p>`;
           detHtml += `<p><b>Тип заказа:</b> ${deliveryType}</p>`;
@@ -1508,7 +1515,8 @@ let currentOrderMode = 'materials';
             has_goods: wantGoods && goodsOk,
             has_works: wantWorks && worksOk,
             is_combined: wantGoods && goodsOk && wantWorks && worksOk,
-            customer_phone: wantWorks ? customerPhone : '',
+            end_client_name: customerName,
+            customer_phone: customerPhone,
             delivery_type: deliveryType,
             delivery_info: deliveryDetails,
             items: resp.items || itemsToOrder

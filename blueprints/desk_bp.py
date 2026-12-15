@@ -295,6 +295,13 @@ def api_desk_dashboard():
     conversion_rate = round((all_non_cancelled / denom) * 100.0, 1)
 
     low_stock_items = list_stock_items(low_only=True)
+    load_ios_users()
+    pending_partners_count = sum(
+        1 for _rec in IOS_USERS_DB.values()
+        if isinstance(_rec, dict)
+        and normalize_role(_rec.get("role")) == ROLE_PARTNER
+        and get_partner_approval_status(_rec) == "pending"
+    )
 
     margin_summary = None
     try:
@@ -359,6 +366,7 @@ def api_desk_dashboard():
         "activeDeals": active_deals[:25],
         "draftStats": draft_stats,
         "lowStockCount": len(low_stock_items),
+        "pendingPartnersCount": pending_partners_count,
         "marginSummary": margin_summary,
     }), 200
 

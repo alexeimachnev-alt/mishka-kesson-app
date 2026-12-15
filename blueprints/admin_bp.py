@@ -434,6 +434,27 @@ def api_admin_run_db_backup():
     return jsonify({"status": "ok", "backup": public_res}), 200
 
 
+@admin_bp.route("/api/admin/db/backups/<filename>", methods=["GET"])
+def api_admin_download_db_backup(filename):
+    import os as _os
+    ok, _ = check_admin_access()
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    from db_backup import BACKUPS_DIR
+    safe_name = _os.path.basename(str(filename or "").strip())
+    if not safe_name or not safe_name.endswith(".zip") or "/" in safe_name or "\\" in safe_name:
+        return jsonify({"status": "error", "message": "Некорректное имя файла бэкапа"}), 400
+    full_path = _os.path.join(BACKUPS_DIR, safe_name)
+    if not _os.path.isfile(full_path):
+        return jsonify({"status": "error", "message": "Файл бэкапа не найден"}), 404
+    return send_file(
+        full_path,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name=safe_name,
+    )
+
+
 # ==============================================================================
 # УПРАВЛЕНИЕ РЕФЕРАЛЬНЫМИ ПАРТНЁРАМИ, ШАХМАТКОЙ РЕЙСОВ И КОНТРОЛЕМ МАРЖИ
 # ==============================================================================
@@ -490,28 +511,73 @@ def api_admin_dispatch_assign():
         return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
     try:
         from dispatch_board import assign_dispatch_slot, build_dispatch_board
+        from calc_module import get_active_order, persist_active_orders
+
         oid = str(data.get("order_id") or "").strip()
-        order_obj = ACTIVE_ORDERS.get(oid)
+        order_obj, real_oid = get_active_order(oid)
+        oid = real_oid or oid
+
+        foreman_id = str(data.get("foreman_id") or "").strip()
+        foreman_name = str(data.get("foreman_name") or "").strip()
+        if foreman_id and not foreman_name:
+            load_ios_users()
+            from staff_env_roles import list_all_foremen
+            for fm in list_all_foremen(IOS_USERS_DB):
+                if str(fm.get("id")) == foreman_id:
+                    foreman_name = str(fm.get("name") or "")
+                    break
+
+        vehicle_or_crew = str(data.get("vehicle_or_crew") or "").strip() or foreman_name
+
         slot = assign_dispatch_slot(
             oid,
             scheduled_date=str(data.get("scheduled_date") or ""),
             time_slot=str(data.get("time_slot") or "09:00-13:00"),
             highway_zone=str(data.get("highway_zone") or ""),
-            vehicle_or_crew=str(data.get("vehicle_or_crew") or ""),
+            vehicle_or_crew=vehicle_or_crew,
             trip_group=str(data.get("trip_group") or ""),
             dispatch_note=str(data.get("dispatch_note") or ""),
             order_obj=order_obj,
         )
+
+        # Если при назначении рейса выбран бригадир — синхронизируем его и в самом заказе
+        if order_obj and foreman_id:
+            order_obj["assigned_foreman_id"] = foreman_id
+            if foreman_name:
+                order_obj["assigned_foreman_name"] = foreman_name
+            ACTIVE_ORDERS[oid] = order_obj
+            persist_active_orders(oid)
+
         log_audit_event(
             actor_id,
             "dispatch_assign",
             oid,
             f"Рейс #{oid}: {slot['scheduled_date']} ({slot['time_slot']}) • {slot['highway_zone']} • {slot['vehicle_or_crew']}",
         )
-        board = build_dispatch_board(ACTIVE_ORDERS, date_from=str(data.get("date_from") or ""), days=7)
+        board = build_dispatch_board(ACTIVE_ORDERS, date_from=str(data.get("date_from") or ""), days=int(data.get("days") or 7))
         return jsonify({"status": "ok", "slot": slot, **board}), 200
     except ValueError as ve:
         return jsonify({"status": "error", "message": str(ve)}), 400
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@admin_bp.route("/api/admin/dispatch/unassign", methods=["POST"])
+def api_admin_dispatch_unassign():
+    data = request.json or {}
+    ok, actor_id = check_admin_access(data)
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    try:
+        from dispatch_board import unassign_dispatch_slot, build_dispatch_board
+        oid = str(data.get("order_id") or "").strip()
+        if not oid:
+            return jsonify({"status": "error", "message": "Укажите order_id"}), 400
+        removed = unassign_dispatch_slot(oid)
+        if removed:
+            log_audit_event(actor_id, "dispatch_unassign", oid, f"Заказ #{oid} снят с рейса (возвращён в нераспределённые)")
+        board = build_dispatch_board(ACTIVE_ORDERS, date_from=str(data.get("date_from") or ""), days=int(data.get("days") or 7))
+        return jsonify({"status": "ok", "removed": removed, **board}), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 

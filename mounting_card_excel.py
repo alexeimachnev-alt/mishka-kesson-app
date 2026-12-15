@@ -104,7 +104,7 @@ def _build_admin_sheet(wb: openpyxl.Workbook, card: dict, st: dict) -> dict:
             c_val.font = st["f_bold"] if idx in (3, 7, 9) else st["f_val"]
         c_val.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
         _apply_row_border(ws, idx, 1, 4, st["thin"])
-        ws.row_dimensions[idx].height = 30 if idx == 5 else 21
+        ws.row_dimensions[idx].height = 36 if idx == 5 else 22
 
     # Section 1: Materials (row 13; row 12 — подсказка по оплате)
     mat_start_header = 13
@@ -419,7 +419,7 @@ def _build_foreman_sheet(wb: openpyxl.Workbook, card: dict, st: dict, *, standal
         c_v2.number_format = fmt2
         c_v2.alignment = Alignment(horizontal="right" if fmt2 != "@" else "center", vertical="center", wrap_text=True)
         _apply_row_border(ws, r, 1, 5, st["thin"])
-        ws.row_dimensions[r].height = 30 if offset == 2 else 22
+        ws.row_dimensions[r].height = 36 if offset == 2 else 22
 
     # Section 1: Materials (NO PRICES)
     r_m = 12
@@ -557,11 +557,11 @@ def card_dict_from_order(order_id: str, order: dict) -> dict:
     except (TypeError, ValueError):
         lat_f = lon_f = None
 
-    addr_str = str(order.get("delivery_address") or order.get("delivery_info") or "")
+    addr_clean = str(order.get("delivery_address") or order.get("delivery_info") or "").strip()
     if lat_f is None or lon_f is None:
         try:
             from delivery_module import parse_coordinates
-            parsed_pt = parse_coordinates(addr_str)
+            parsed_pt = parse_coordinates(addr_clean)
             if parsed_pt:
                 lat_f, lon_f = parsed_pt
         except Exception:
@@ -583,24 +583,69 @@ def card_dict_from_order(order_id: str, order: dict) -> dict:
             if not maps_url:
                 maps_url = f"https://yandex.ru/maps/?pt={lon_f:.6f},{lat_f:.6f}&z=16&l=map"
 
+    # В самой карточке монтажа адрес всегда выгружается сразу вместе с геоточкой (если координаты есть)
+    if geopoint_str:
+        lat_prefix = f"{lat_f:.4f}"
+        if addr_clean and lat_prefix not in addr_clean:
+            addr_with_geo = f"{addr_clean} (Геоточка: {geopoint_str})"
+        elif not addr_clean:
+            addr_with_geo = geopoint_str
+        else:
+            addr_with_geo = addr_clean
+    else:
+        addr_with_geo = addr_clean
+
     dist_km = order.get("delivery_distance_km")
     if dist_km is None:
         dist_km = raw.get("delivery_distance_km_billed") or raw.get("delivery_distance_km")
 
+    # Чёткое разграничение: Конечный клиент (на объекте) vs B2B-партнёр (кто оформил заказ)
+    end_client_name = str(
+        order.get("end_client_name")
+        or raw.get("end_client_name")
+        or raw.get("customer_name")
+        or ""
+    ).strip()
+    partner_person = str(
+        order.get("partner_name")
+        or raw.get("partner_name")
+        or order.get("client_name")
+        or raw.get("client_name")
+        or raw.get("worker_name")
+        or ""
+    ).strip()
+    company_str = str(raw.get("company") or "").strip()
+    if company_str and partner_person and company_str.lower() not in partner_person.lower():
+        partner_display = f"{partner_person} ({company_str})"
+    else:
+        partner_display = company_str or partner_person
+
+    end_client_phone = str(order.get("customer_phone") or raw.get("customer_phone") or "").strip()
+    partner_phone = str(order.get("phone") or raw.get("phone") or "").strip()
+
+    if end_client_name:
+        final_client_name = end_client_name
+        final_client_phone = end_client_phone or "—"
+    else:
+        final_client_name = partner_person
+        final_client_phone = end_client_phone or partner_phone
+
     return {
         "order_number": str(order_id),
         "mounting_date": str(raw.get("delivery_time") or order.get("created_at") or ""),
-        "address": addr_str,
+        "address": addr_with_geo,
+        "address_clean": addr_clean,
         "geopoint": geopoint_str,
         "delivery_lat": lat_f,
         "delivery_lon": lon_f,
         "yandex_navi_url": nav_url,
         "yandex_maps_url": maps_url,
         "delivery_distance_km": dist_km,
-        "client_name": str(raw.get("end_client_name") or order.get("client_name") or ""),
-        "client_phone": str(order.get("customer_phone") or raw.get("customer_phone") or order.get("phone") or ""),
-        "partner_name": str(raw.get("company") or order.get("client_name") or ""),
-        "partner_phone": str(order.get("phone") or ""),
+        "client_name": final_client_name,
+        "end_client_name": end_client_name,
+        "client_phone": final_client_phone,
+        "partner_name": partner_display,
+        "partner_phone": partner_phone,
         "foreman_note": str(order.get("assigned_foreman_name") or ""),
         "payment_method": pay_label,
         "prepayment": float(order.get("paid_confirmed") or 0.0),

@@ -732,7 +732,8 @@ def render_order_texts(order_id: str, data: dict, items: list, total_sum: float,
     is_delivery = ("Доставка" in delivery_type) or is_works_only
     phone = data.get("phone") or data.get("client_phone") or "Не указан"
     customer_phone = str(data.get("customer_phone") or "").strip()
-    raw_name = data.get("client_name") or data.get("worker_name", "Монтажник")
+    end_client_name = str(data.get("end_client_name") or data.get("customer_name") or "").strip()
+    raw_name = data.get("partner_name") or data.get("client_name") or data.get("worker_name", "Монтажник")
     company = data.get("company", "").strip()
     worker_name = f"{raw_name} [Организация: {company}]" if company else raw_name
     tag = data.get("worker_tag", "")
@@ -801,12 +802,20 @@ def render_order_texts(order_id: str, data: dict, items: list, total_sum: float,
             breakdown_admin += f" | <b>Доставка/выезд:</b> {meta_sum:,.2f} ₽"
         breakdown_admin += "\n"
 
-    customer_phone_admin_line = (
-        f"📱 <b>Телефон заказчика (на объекте):</b> <a href='tel:{customer_phone}'>{customer_phone}</a>\n"
+    end_client_admin_line = (
+        f"🏠 <b>Клиент (на объекте):</b> {end_client_name}\n"
+        if end_client_name else ""
+    )
+    end_client_client_line = (
+        f"🏠 <b>Клиент (на объекте):</b> {end_client_name}\n"
+        if end_client_name else ""
+    )
+    customer_phone_admin_line = end_client_admin_line + (
+        f"📱 <b>Телефон клиента (на объекте):</b> <a href='tel:{customer_phone}'>{customer_phone}</a>\n"
         if customer_phone else ""
     )
-    customer_phone_client_line = (
-        f"📱 <b>Телефон заказчика (на объекте):</b> {customer_phone}\n"
+    customer_phone_client_line = end_client_client_line + (
+        f"📱 <b>Телефон клиента (на объекте):</b> {customer_phone}\n"
         if customer_phone else ""
     )
 
@@ -890,8 +899,12 @@ def build_order_payload(data: dict):
         items, _works_dist_extra = apply_works_distance_surcharge_to_items(items, data)
         lat = data.get("delivery_lat")
         lon = data.get("delivery_lon")
-        if lat is not None and lon is not None and not data.get("yandex_navi_url"):
-            data["yandex_navi_url"] = yandex_navi_url(float(lat), float(lon))
+        if lat is not None and lon is not None:
+            if not data.get("yandex_navi_url"):
+                data["yandex_navi_url"] = yandex_navi_url(float(lat), float(lon))
+            if not data.get("yandex_maps_url"):
+                from delivery_module import yandex_maps_url
+                data["yandex_maps_url"] = yandex_maps_url(float(lat), float(lon))
     except Exception:
         _delivery_extra = 0.0
     total_sum = round(sum(it["qty"] * it["price"] for it in items), 2)
@@ -921,7 +934,9 @@ def build_order_payload(data: dict):
     ACTIVE_ORDERS[order_id] = {
         "client_id": tg_uid,
         "client_email": str(data.get("email") or "").strip().lower(),
-        "client_name": data.get("client_name") or data.get("worker_name", "Заказчик"),
+        "client_name": data.get("partner_name") or data.get("client_name") or data.get("worker_name", "Заказчик"),
+        "partner_name": str(data.get("partner_name") or data.get("client_name") or data.get("worker_name") or "").strip(),
+        "end_client_name": str(data.get("end_client_name") or data.get("customer_name") or "").strip(),
         "phone": data.get("phone") or data.get("client_phone", "Не указан"),
         "customer_phone": str(data.get("customer_phone") or "").strip(),
         "delivery_type": delivery_type,
@@ -951,6 +966,7 @@ def build_order_payload(data: dict):
         "delivery_price": data.get("delivery_price"),
         "charge_delivery_fee": data.get("charge_delivery_fee"),
         "yandex_navi_url": data.get("yandex_navi_url"),
+        "yandex_maps_url": data.get("yandex_maps_url"),
     }
 
     sync_to_google_sheet(order_id, data, total_sum, items_list=items, modifier_pct=modifier_pct)

@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ПК «МИШКА» — B2B Рабочий стол</title>
   <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';">
+  <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';document.head.appendChild(s);"></script>
   <link rel="stylesheet" href="/static/css/desktop.css?v={{ asset_version }}">
 </head>
 <body>
@@ -145,6 +147,7 @@
         </button>
         <button type="button" class="nav-item" data-view="clients" data-roles="admin" onclick="Desk.navigate('clients')">
           <span class="nav-ico">🏢</span><span class="sb-hide">Клиенты и партнёры</span>
+          <span id="badgePendingPartners" class="nav-badge amber sb-hide hidden">0</span>
         </button>
         <button type="button" class="nav-item" data-view="stock" data-roles="admin,warehouse" onclick="Desk.navigate('stock')">
           <span class="nav-ico">🏭</span><span class="sb-hide">Склад и резервы</span>
@@ -153,12 +156,18 @@
         <button type="button" class="nav-item" data-view="dispatch" data-roles="admin" onclick="Desk.navigate('dispatch')">
           <span class="nav-ico">🚛</span><span class="sb-hide">Диспетчерская</span>
         </button>
-        <button type="button" class="nav-item" data-view="drafts" data-roles="admin" onclick="Desk.navigate('drafts')">
+        <button type="button" class="nav-item" data-view="drafts" data-roles="admin,partner" onclick="Desk.navigate('drafts')">
           <span class="nav-ico">📝</span><span class="sb-hide">Черновики</span>
           <span id="badgeDrafts" class="nav-badge emerald sb-hide hidden">0</span>
         </button>
 
         <div class="nav-section-label sb-hide" data-roles="admin">Управление</div>
+        <button type="button" class="nav-item" data-view="pricing" data-roles="admin" onclick="Desk.navigate('pricing')">
+          <span class="nav-ico">💎</span><span class="sb-hide">Прайс, маржа и бэкапы</span>
+        </button>
+        <button type="button" class="nav-item" data-view="audit" data-roles="admin" onclick="Desk.navigate('audit')">
+          <span class="nav-ico">📜</span><span class="sb-hide">Журнал действий</span>
+        </button>
         <button type="button" class="nav-item" data-view="team" data-roles="admin" onclick="Desk.navigate('team')">
           <span class="nav-ico">👥</span><span class="sb-hide">Команда и доступы</span>
         </button>
@@ -303,6 +312,13 @@
             </div>
           </div>
 
+          <div id="ordersQuickFilters" class="quick-filters">
+            <button type="button" class="qf-pill active" data-oqf="all" onclick="Desk.setOrdersQuickFilter('all')">Все <span id="oqfAll" class="qf-cnt">0</span></button>
+            <button type="button" class="qf-pill" data-oqf="await_wh" onclick="Desk.setOrdersQuickFilter('await_wh')">⏳ Ждут склад <span id="oqfWh" class="qf-cnt">0</span></button>
+            <button type="button" class="qf-pill" data-oqf="no_foreman" data-roles="admin" onclick="Desk.setOrdersQuickFilter('no_foreman')">👷 Без бригадира <span id="oqfFm" class="qf-cnt">0</span></button>
+            <button type="button" class="qf-pill" data-oqf="unpaid" data-roles="admin,partner" onclick="Desk.setOrdersQuickFilter('unpaid')">💰 Не оплачены <span id="oqfUnpaid" class="qf-cnt">0</span></button>
+          </div>
+
           <div class="card" style="padding:0; overflow:hidden;">
             <div class="table-scroll">
               <table class="data-table">
@@ -334,6 +350,11 @@
                 <input id="clientsSearch" class="input" style="width:250px;" placeholder="Поиск по имени, компании, email, тел…" oninput="Desk.renderClientsTable()">
                 <button type="button" class="btn" onclick="Desk.loadClients()">↻ Обновить</button>
               </div>
+            </div>
+
+            <div class="quick-filters">
+              <button type="button" class="qf-pill active" data-cqf="all" onclick="Desk.setClientsQuickFilter('all')">Все контрагенты <span id="cqfAll" class="qf-cnt">0</span></button>
+              <button type="button" class="qf-pill" data-cqf="pending" onclick="Desk.setClientsQuickFilter('pending')">⏳ Ожидают одобрения B2B <span id="cqfPending" class="qf-cnt">0</span></button>
             </div>
 
             <div class="card" style="padding:0; overflow:hidden;">
@@ -527,8 +548,8 @@
         <section id="view-calculator" class="desk-view hidden">
           <div class="page-toolbar">
             <div>
-              <h2 class="page-title">Калькулятор комплектации и КП</h2>
-              <p class="page-subtitle">Серверный расчёт через единое ядро <code>/api/calculate</code> — 100% совпадение с Telegram и Android</p>
+              <h2 class="page-title">Оформление заказа и КП (режим партнёра)</h2>
+              <p class="page-subtitle">Товары, монтажные работы или комплексная смета + интерактивная карта доставки (серверное ядро <code>/api/calculate</code>)</p>
             </div>
             <div class="toolbar-actions">
               <button type="button" class="btn" onclick="Desk.calcReset()">Сбросить</button>
@@ -536,16 +557,26 @@
             </div>
           </div>
 
+          <div class="calc-mode-bar">
+            <button type="button" id="cModeMaterials" class="calc-mode-btn active" onclick="Desk.setCalcMode('materials')">📦 Только товары</button>
+            <button type="button" id="cModeWorks" class="calc-mode-btn" onclick="Desk.setCalcMode('works')">🛠 Только монтаж</button>
+            <button type="button" id="cModeCombined" class="calc-mode-btn" onclick="Desk.setCalcMode('combined')">📦+🛠 Товары + монтаж</button>
+          </div>
+
           <div class="calc-layout">
             <div style="display:flex; flex-direction:column; gap:16px;">
-              <div class="card">
-                <div class="card-head"><h3 class="card-title">1. Параметры скважины и оборудования</h3></div>
+              <!-- 1. ОБОРУДОВАНИЕ И ТОВАРЫ -->
+              <div id="cGoodsCard" class="card">
+                <div class="card-head">
+                  <h3 class="card-title">1. Параметры скважины и оборудование</h3>
+                  <span class="badge badge-blue">Товары</span>
+                </div>
                 <div class="form-grid-3" style="margin-bottom:12px;">
                   <div>
                     <label class="field-label">Тип обустройства</label>
-                    <select id="cEquipType" class="select" onchange="Desk.calcRecalculate()">
-                      <option value="kesson_ga">Кессон + ГА</option>
+                    <select id="cEquipType" class="select" onchange="Desk.onCalcEquipChange()">
                       <option value="kesson_vfd">Кессон + Частотник (ЧП)</option>
+                      <option value="kesson_ga">Кессон + ГА</option>
                       <option value="adapter">Скважинный адаптер</option>
                     </select>
                   </div>
@@ -555,7 +586,7 @@
                   </div>
                   <div>
                     <label class="field-label">Расстояние до дома (м)</label>
-                    <input id="cDistance" class="input tabular" type="number" value="10" min="1" max="150" onchange="Desk.calcRecalculate()">
+                    <input id="cDistance" class="input tabular" type="number" value="15" min="1" max="150" onchange="Desk.calcRecalculate()">
                   </div>
                 </div>
 
@@ -574,82 +605,223 @@
                   </div>
                 </div>
 
-                <div class="form-grid-3">
+                <div class="form-grid-3" style="margin-bottom:12px;">
                   <div>
                     <label class="field-label">Кол-во домов</label>
-                    <select id="cHouses" class="select" onchange="Desk.calcRecalculate()">
+                    <select id="cHouses" class="select" onchange="Desk.onCalcHousesChange()">
                       <option value="1">1 дом</option>
                       <option value="2">2 дома</option>
-                      <option value="3">3 дома</option>
                     </select>
+                  </div>
+                  <div id="cDist2Wrap" class="hidden">
+                    <label class="field-label">Расстояние до 2-го дома (м)</label>
+                    <input id="cDistance2" class="input tabular" type="number" value="15" min="1" max="150" onchange="Desk.calcRecalculate()">
                   </div>
                   <div>
                     <label class="field-label">Ценовая категория</label>
                     <select id="cTier" class="select" onchange="Desk.calcRecalculate()">
+                      <option value="dealer" selected>Дилер / Партнёр (−40%)</option>
                       <option value="retail">Розница</option>
-                      <option value="opt">Опт / Партнёр</option>
                     </select>
                   </div>
-                  <div style="display:flex; align-items:flex-end; gap:14px; padding-bottom:6px;">
-                    <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
-                      <input type="checkbox" id="cHeatCable" onchange="Desk.calcRecalculate()"> Греющий кабель
-                    </label>
-                    <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
-                      <input type="checkbox" id="cHydrants" onchange="Desk.calcRecalculate()"> Гидранты
-                    </label>
+                </div>
+
+                <div style="display:flex; flex-wrap:wrap; align-items:center; gap:16px; padding-bottom:12px; border-bottom:1px solid var(--border); margin-bottom:12px;">
+                  <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
+                    <input type="checkbox" id="cHeatCable" onchange="Desk.onCalcHeatToggle()"> Греющий кабель
+                  </label>
+                  <div id="cHeatLenWrap" class="hidden" style="display:flex; align-items:center; gap:6px;">
+                    <span class="muted" style="font-size:12px;">Длина (м):</span>
+                    <input id="cHeatLen" class="input tabular" type="number" value="3" min="1" max="100" style="width:76px; height:32px;" onchange="Desk.calcRecalculate()">
                   </div>
+                  <label style="display:flex; align-items:center; gap:6px; font-size:12.5px; cursor:pointer;">
+                    <input type="checkbox" id="cHydrants" onchange="Desk.calcRecalculate()"> Комплект незамерз. гидрантов
+                  </label>
+                </div>
+
+                <!-- Добавить доп. позицию со склада -->
+                <div>
+                  <label class="field-label">Добавить дополнительную позицию со склада</label>
+                  <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                    <input id="cExtraSearch" class="input" style="flex:1; min-width:170px;" placeholder="Поиск по складу (кран, труба, насос…)" oninput="Desk.filterCalcExtras()">
+                    <select id="cExtraSelect" class="select" style="flex:1.5; min-width:210px;"></select>
+                    <input id="cExtraQty" class="input tabular" type="number" value="1" min="1" step="1" style="width:74px;">
+                    <button type="button" class="btn btn-emerald" onclick="Desk.addCalcExtra()">+ Добавить</button>
+                  </div>
+                  <div id="cExtrasChosen" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
                 </div>
               </div>
 
-              <div class="card">
-                <div class="card-head"><h3 class="card-title">2. Клиент и доставка</h3></div>
-                <div class="form-grid-3" style="margin-bottom:12px;">
-                  <div>
-                    <label class="field-label">Имя клиента / компании</label>
-                    <input id="cClientName" class="input" type="text" placeholder="ООО СтройВод / Иван">
-                  </div>
-                  <div>
-                    <label class="field-label">Телефон</label>
-                    <input id="cClientPhone" class="input" type="text" placeholder="+79990000000">
-                  </div>
-                  <div>
-                    <label class="field-label">Email клиента</label>
-                    <input id="cClientEmail" class="input" type="email" placeholder="client@mail.ru">
+              <!-- 2. МОНТАЖНЫЕ И ЗЕМЛЯНЫЕ РАБОТЫ -->
+              <div id="cWorksCard" class="card hidden">
+                <div class="card-head">
+                  <h3 class="card-title">2. Монтажные и земляные работы</h3>
+                  <span id="cWorksSelectedBadge" class="badge badge-amber">Выбрано: 0</span>
+                </div>
+                <div class="muted" style="font-size:12px; margin:-6px 0 12px;">
+                  📍 Указанные цены на монтажные работы входят в <b>150 км</b> от склада, далее — <b>20 ₽ за 1 км</b> (наценка добавляется автоматически при выборе точки на карте дальше 150 км).
+                </div>
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
+                  <input id="cWorksSearch" class="input" style="max-width:280px; height:34px;" placeholder="Поиск работы (кессон, траншея, адаптер…)" oninput="Desk.renderCalcWorksList()">
+                  <div class="works-pills" style="margin-bottom:0;">
+                    <button type="button" class="works-pill active" data-wcat="all" onclick="Desk.setCalcWorksFilter('all')">Все</button>
+                    <button type="button" class="works-pill" data-wcat="kesson" onclick="Desk.setCalcWorksFilter('kesson')">Кессоны</button>
+                    <button type="button" class="works-pill" data-wcat="septic" onclick="Desk.setCalcWorksFilter('septic')">Септики</button>
+                    <button type="button" class="works-pill" data-wcat="earth" onclick="Desk.setCalcWorksFilter('earth')">Земляные</button>
+                    <button type="button" class="works-pill" data-wcat="drainage" onclick="Desk.setCalcWorksFilter('drainage')">Дренаж</button>
+                    <button type="button" class="works-pill" data-wcat="plumbing" onclick="Desk.setCalcWorksFilter('plumbing')">Сантехника</button>
                   </div>
                 </div>
-                <div class="form-grid-2">
+                <div id="cWorksList" class="desk-works-list"></div>
+              </div>
+
+              <!-- 3. ДОСТАВКА И ИНТЕРАКТИВНАЯ КАРТА -->
+              <div id="cDeliveryCard" class="card">
+                <div class="card-head">
+                  <h3 class="card-title">3. Доставка, адрес объекта и выбор точки на карте</h3>
+                </div>
+                <div id="cDeliveryModeWrap" class="form-grid-2" style="margin-bottom:12px;">
                   <div>
-                    <label class="field-label">Способ получения</label>
-                    <select id="cDeliveryMode" class="select" onchange="Desk.calcRecalculate()">
+                    <label class="field-label">Способ получения товаров</label>
+                    <select id="cDeliveryMode" class="select" onchange="Desk.onCalcDeliveryModeChange()">
                       <option value="pickup">Самовывоз со склада (п. Некрасовский)</option>
                       <option value="delivery">Доставка транспортом ПК «МИШКА»</option>
                     </select>
                   </div>
                   <div>
-                    <label class="field-label">Адрес объекта (для расчёта км и КП)</label>
+                    <label class="field-label">Желаемая дата и время монтажа / доставки</label>
+                    <input id="cDeliveryTime" class="input" type="text" placeholder="Например: 20.12.2026 с 10:00 до 14:00">
+                  </div>
+                </div>
+
+                <div id="cMapSection" class="hidden">
+                  <label class="field-label">Адрес объекта или координаты (нажмите на карту, чтобы поставить точку)</label>
+                  <div class="addr-autocomplete-wrap" style="margin-bottom:8px;">
                     <div style="display:flex; gap:6px;">
-                      <input id="cAddress" class="input" type="text" placeholder="МО, Дмитровский р-н…">
-                      <button type="button" class="btn btn-sm" style="height:38px;" onclick="Desk.calcDeliveryQuote()">Км</button>
+                      <input id="cAddress" class="input" type="text" placeholder="МО, Дмитровский р-н, д. Подосинки… или 56.1234, 37.5678" autocomplete="off" oninput="Desk.onDeskAddressInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();Desk.calcDeliveryQuote();}">
+                      <button type="button" class="btn btn-primary" onclick="Desk.calcDeliveryQuote()">Найти и рассчитать</button>
+                      <button type="button" class="btn" onclick="Desk.locateDeskUser()" title="Моё местоположение">📍</button>
+                    </div>
+                    <div id="cAddrSuggestList" class="addr-suggest-dd hidden"></div>
+                  </div>
+
+                  <div class="desk-map-wrap">
+                    <div id="deskDeliveryMap"></div>
+                  </div>
+
+                  <div id="cDeliveryQuoteInfo" class="desk-quote-box">
+                    Кликните по карте или введите адрес — рассчитаем расстояние по дорогам от склада (п. Некрасовский), стоимость доставки (3 000 ₽ + 55 ₽/км) и наценку за монтаж свыше 150 км (+20 ₽/км).
+                  </div>
+                </div>
+              </div>
+
+              <!-- 4. КОНТАКТЫ: ПАРТНЁР И КОНЕЧНЫЙ КЛИЕНТ -->
+              <div class="card">
+                <div class="card-head">
+                  <h3 class="card-title">4. Контакты: B2B-партнёр и Конечный клиент</h3>
+                  <span class="badge badge-gray">Разграничение для карточки монтажа</span>
+                </div>
+                <div class="form-grid-2" style="gap:18px;">
+                  <div style="padding:12px 14px; border-radius:12px; background:var(--surface-2); border:1px solid var(--border);">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+                      <span style="font-weight:700; font-size:13px; color:var(--primary);">🏢 B2B-партнёр (кто оформляет заказ)</span>
+                      <button type="button" class="btn btn-sm" style="height:26px; font-size:11px;" onclick="Desk.savePartnerTemplate()">💾 Сохранить мои реквизиты</button>
+                    </div>
+                    <div style="display:flex; flex-direction:column; gap:9px;">
+                      <div>
+                        <label class="field-label">Имя партнёра / менеджера</label>
+                        <input id="cPartnerName" class="input" type="text" placeholder="Фёдор (Королёв)">
+                      </div>
+                      <div>
+                        <label class="field-label">Компания партнёра</label>
+                        <input id="cPartnerCompany" class="input" type="text" placeholder="ООО АкваСтрой">
+                      </div>
+                      <div class="form-grid-2">
+                        <div>
+                          <label class="field-label">Телефон партнёра</label>
+                          <input id="cPartnerPhone" class="input" type="text" placeholder="+79990000000">
+                        </div>
+                        <div>
+                          <label class="field-label">Email партнёра</label>
+                          <input id="cPartnerEmail" class="input" type="email" placeholder="partner@mail.ru">
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style="padding:12px 14px; border-radius:12px; background:var(--surface-2); border:1px solid var(--border);">
+                    <div style="font-weight:700; font-size:13px; margin-bottom:10px; color:var(--emerald);">🏠 Конечный клиент (на объекте)</div>
+                    <div style="display:flex; flex-direction:column; gap:9px;">
+                      <div>
+                        <label class="field-label">Имя клиента (попадёт в строку «Клиент» карточки монтажа)</label>
+                        <input id="cEndClientName" class="input" type="text" placeholder="Иван Сергеевич">
+                      </div>
+                      <div>
+                        <label class="field-label">Телефон клиента (на объекте)</label>
+                        <input id="cEndClientPhone" class="input" type="text" placeholder="+79991112233">
+                      </div>
+                      <div class="muted" style="font-size:11.5px; line-height:1.4; margin-top:4px;">
+                        Если заполнить эти поля, в Excel/PDF-карточке монтажа и у бригадира будут отдельно указаны <b>Клиент</b> и <b>B2B-партнёр</b>.
+                      </div>
                     </div>
                   </div>
                 </div>
-                <div id="cDeliveryQuoteInfo" class="muted" style="font-size:12px; margin-top:8px;"></div>
               </div>
             </div>
 
+            <!-- ПРАВАЯ ЗАКРЕПЛЁННАЯ СПЕЦИФИКАЦИЯ -->
             <div class="card calc-sticky">
               <div class="card-head">
                 <h3 class="card-title">Спецификация заказа</h3>
                 <span id="cItemsBadge" class="badge badge-blue">0 поз.</span>
               </div>
-              <div id="cItemsList" style="max-height:360px; overflow-y:auto; margin-bottom:14px;"></div>
-              <div style="border-top:1px solid var(--border); padding-top:14px; margin-bottom:14px;">
+              <div id="cItemsList" style="max-height:380px; overflow-y:auto; margin-bottom:14px;"></div>
+              <div style="border-top:1px solid var(--border); padding-top:12px; margin-bottom:14px;">
+                <div id="cBreakdownBox" class="tabular muted" style="font-size:12px; display:flex; flex-direction:column; gap:4px; margin-bottom:10px;"></div>
                 <div style="display:flex; justify-content:space-between; align-items:baseline;">
-                  <span class="muted" style="font-weight:600;">Итого по смете</span>
+                  <span class="muted" style="font-weight:700;">Итого по смете</span>
                   <span id="cTotalSum" class="tabular" style="font-size:24px; font-weight:800;">0 ₽</span>
                 </div>
                 <div id="cModifierNote" class="muted" style="font-size:12px; margin-top:4px;"></div>
               </div>
+              <div class="kp-margin-box">
+                <div style="display:flex; justify-content:space-between; align-items:center; cursor:pointer;" onclick="Desk.toggleKpMarginBox()">
+                  <span style="font-weight:700; font-size:12.5px;">💼 КП для моего клиента (наценка дилера)</span>
+                  <span id="kpMarginChevron" class="muted" style="font-size:12px;">▸</span>
+                </div>
+                <div id="kpMarginBody" class="hidden" style="margin-top:10px; display:flex; flex-direction:column; gap:8px;">
+                  <div class="form-grid-2">
+                    <div>
+                      <label class="field-label">Наценка в КП</label>
+                      <select id="kpMarginMode" class="select" style="height:32px; font-size:12px;" onchange="Desk.updateKpMarginPreview()">
+                        <option value="none">Без наценки</option>
+                        <option value="percent">Процент (+%)</option>
+                        <option value="fixed">Фикс. сумма (+₽)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="field-label">Значение (% или ₽)</label>
+                      <input id="kpMarginVal" class="input tabular" type="number" step="1" value="0" style="height:32px; font-size:12px;" oninput="Desk.updateKpMarginPreview()">
+                    </div>
+                  </div>
+                  <div>
+                    <label class="field-label">Компания в шапке КП (вместо ПК «МИШКА»)</label>
+                    <input id="kpCompany" class="input" type="text" style="height:32px; font-size:12px;" placeholder="Оставьте пустым для ПК «МИШКА»">
+                  </div>
+                  <div class="form-grid-2">
+                    <div>
+                      <label class="field-label">Имя исполнителя</label>
+                      <input id="kpInstallerName" class="input" type="text" style="height:32px; font-size:12px;" placeholder="Менеджер / монтажник">
+                    </div>
+                    <div>
+                      <label class="field-label">Телефон в КП</label>
+                      <input id="kpInstallerPhone" class="input" type="text" style="height:32px; font-size:12px;" placeholder="+7 (___) ___-__-__">
+                    </div>
+                  </div>
+                  <div id="kpMarginPreview" class="tabular" style="font-size:12px; font-weight:700; color:var(--emerald);"></div>
+                </div>
+              </div>
+
               <div style="display:flex; flex-direction:column; gap:8px;">
                 <button type="button" class="btn btn-primary" style="height:40px;" onclick="Desk.calcCreateOrder()">✅ Оформить заказ</button>
                 <button type="button" class="btn" style="height:38px;" onclick="Desk.calcDownloadPdf()">📄 Скачать КП (PDF)</button>
@@ -662,23 +834,32 @@
           <div class="page-toolbar">
             <div>
               <h2 class="page-title">Диспетчерская рейсов и бригад</h2>
-              <p class="page-subtitle">Шахматка доставок и монтажей по направлениям от склада (п. Некрасовский)</p>
+              <p class="page-subtitle">Назначение выездов, группировка заказов по шоссе и контроль загрузки бригад (склад п. Некрасовский)</p>
             </div>
             <div class="toolbar-actions">
-              <button type="button" class="btn" onclick="Desk.loadDispatch()">↻ Обновить сетку</button>
+              <button type="button" class="btn btn-sm" onclick="Desk.shiftDispatchDays(-7)">← −7 дн.</button>
+              <input id="dispatchDateFrom" type="date" class="input tabular" style="width:148px; height:34px;" onchange="Desk.loadDispatch()">
+              <button type="button" class="btn btn-sm" onclick="Desk.resetDispatchToday()">Сегодня</button>
+              <button type="button" class="btn btn-sm" onclick="Desk.shiftDispatchDays(7)">+7 дн. →</button>
+              <select id="dispatchZoneFilter" class="select" style="width:220px; height:34px;" onchange="Desk.renderDispatchBoard()">
+                <option value="">Все направления / шоссе</option>
+              </select>
+              <button type="button" class="btn btn-primary btn-sm" onclick="Desk.loadDispatch()">↻ Обновить</button>
             </div>
           </div>
+          <div class="kpi-grid" id="dispatchKpiGrid"></div>
           <div id="dispatchBoardBox"></div>
         </section>
 
         <section id="view-drafts" class="desk-view hidden">
           <div class="page-toolbar">
             <div>
-              <h2 class="page-title">Незавершённые черновики</h2>
-              <p class="page-subtitle">Брошенные расчёты клиентов и статус автоматических напоминаний (1ч / 3ч / 6ч)</p>
+              <h2 id="draftsPageTitle" class="page-title">Черновики заказов</h2>
+              <p id="draftsPageSub" class="page-subtitle">Незавершённые расчёты и быстрый возврат в калькулятор</p>
             </div>
             <div class="toolbar-actions">
               <button type="button" class="btn" onclick="Desk.loadDrafts()">↻ Обновить</button>
+              <button type="button" class="btn btn-primary" onclick="Desk.navigate('calculator')">+ Новый расчёт</button>
             </div>
           </div>
           <div class="kpi-grid" id="draftsKpiGrid"></div>
@@ -693,9 +874,185 @@
                     <th>Позиций</th>
                     <th>Напоминания</th>
                     <th>Обновлён</th>
+                    <th class="text-right">Действия</th>
                   </tr>
                 </thead>
                 <tbody id="draftsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             8. ПРАЙС, МАРЖА И БЭКАПЫ БД (ADMIN ONLY)
+             ================================================================ -->
+        <section id="view-pricing" class="desk-view hidden">
+          <div class="page-toolbar">
+            <div>
+              <h2 class="page-title">Прайс, маржа и бэкапы</h2>
+              <p class="page-subtitle">Редактирование каталога, импорт/экспорт Excel, откат снимков, контроль маржинальности и горячие бэкапы SQLite</p>
+            </div>
+            <div class="toolbar-actions">
+              <button type="button" class="btn" onclick="Desk.downloadWithAuth('/api/admin/catalog/export.xlsx', 'mishka_price_template.xlsx')">⬇ Скачать шаблон Excel</button>
+              <button type="button" class="btn btn-primary" onclick="Desk.savePricingConfig()">💾 Сохранить прайс</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="sub-tabs">
+              <button type="button" class="sub-tab active" data-ptab="editor" onclick="Desk.switchPricingTab('editor')">💰 Редактор цен</button>
+              <button type="button" class="sub-tab" data-ptab="excel" onclick="Desk.switchPricingTab('excel')">📊 Excel-импорт и снимки</button>
+              <button type="button" class="sub-tab" data-ptab="margins" onclick="Desk.switchPricingTab('margins')">📉 Контроль маржи</button>
+              <button type="button" class="sub-tab" data-ptab="backups" onclick="Desk.switchPricingTab('backups')">🗄 Бэкапы БД</button>
+            </div>
+
+            <!-- Tab 1: Editor -->
+            <div id="pTabEditor">
+              <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:14px;">
+                <select id="prCatSelect" class="select" style="width:210px;" onchange="Desk.renderPricingEditor()">
+                  <option value="kesson">Кессоны (дилер / розница)</option>
+                  <option value="pumps">Скважинные насосы</option>
+                  <option value="tanks">Гидроаккумуляторы</option>
+                  <option value="extras">Комплектующие со склада</option>
+                  <option value="works">Монтажные и земляные работы</option>
+                </select>
+                <input id="prSearch" class="input" style="max-width:300px;" placeholder="Поиск позиции по названию или SKU…" oninput="Desk.renderPricingEditor()">
+                <span id="prCountBadge" class="badge badge-gray">0 поз.</span>
+              </div>
+              <div class="table-scroll" style="max-height:540px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Код / SKU</th>
+                      <th>Наименование</th>
+                      <th id="prColPrice1">Цена, ₽</th>
+                      <th id="prColPrice2">Розница, ₽</th>
+                    </tr>
+                  </thead>
+                  <tbody id="prEditorBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Tab 2: Excel Import & Snapshots -->
+            <div id="pTabExcel" class="hidden">
+              <div class="card" style="background:var(--surface-2); margin-bottom:16px;">
+                <div style="font-weight:700; margin-bottom:8px;">Загрузка обновлённого Excel-прайса (.xlsx)</div>
+                <p class="muted" style="font-size:12.5px; margin:0 0 12px;">
+                  Скачайте шаблон, обновите цены или остатки и загрузите сюда — сначала покажем предпросмотр всех изменений.
+                </p>
+                <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                  <input id="prExcelFile" type="file" accept=".xlsx" class="input" style="max-width:340px; padding:7px;">
+                  <button type="button" class="btn btn-primary" onclick="Desk.previewExcelImport()">🔍 Предпросмотр импорта</button>
+                </div>
+                <div id="prExcelPreviewBox" class="hidden" style="margin-top:14px; padding-top:12px; border-top:1px solid var(--border);"></div>
+              </div>
+
+              <div class="card-head">
+                <h3 class="card-title">Снимки каталога (откат в 1 клик)</h3>
+                <button type="button" class="btn btn-sm" onclick="Desk.loadCatalogSnapshots()">↻ Обновить</button>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>ID снимка</th>
+                      <th>Дата</th>
+                      <th>Причина</th>
+                      <th>Автор</th>
+                      <th class="text-right">Действие</th>
+                    </tr>
+                  </thead>
+                  <tbody id="prSnapshotsBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Tab 3: Margin Guard -->
+            <div id="pTabMargins" class="hidden">
+              <div class="kpi-grid" id="prMarginsKpi"></div>
+              <div id="prMarginsWarnings" style="margin-bottom:14px;"></div>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>SKU</th>
+                      <th>Категория</th>
+                      <th>Наименование</th>
+                      <th>Себестоимость</th>
+                      <th>Продажа</th>
+                      <th>Маржа (₽)</th>
+                      <th>Маржа (%)</th>
+                      <th>Статус</th>
+                    </tr>
+                  </thead>
+                  <tbody id="prMarginsBody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Tab 4: SQLite Backups -->
+            <div id="pTabBackups" class="hidden">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+                <div class="muted" style="font-size:13px;">
+                  Автоматический горячий бэкап SQLite (<code>mishka.db</code> + <code>catalog_config.json</code>) выполняется ежедневно в 23:00 МСК.
+                </div>
+                <button type="button" id="btnRunDbBackup" class="btn btn-emerald" onclick="Desk.runDbBackupNow()">🗄 Создать бэкап сейчас</button>
+              </div>
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th>Архив бэкапа</th>
+                      <th>Дата создания (МСК)</th>
+                      <th>Размер</th>
+                      <th class="text-right">Скачать</th>
+                    </tr>
+                  </thead>
+                  <tbody id="prBackupsBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ================================================================
+             9. ЖУРНАЛ ДЕЙСТВИЙ (AUDIT LOG — ADMIN ONLY)
+             ================================================================ -->
+        <section id="view-audit" class="desk-view hidden">
+          <div class="page-toolbar">
+            <div>
+              <h2 class="page-title">Журнал действий (Аудит)</h2>
+              <p class="page-subtitle">История изменений заказов, цен, остатков, скидок, монтажных карточек и подтверждений наличных</p>
+            </div>
+            <div class="toolbar-actions">
+              <input id="auditSearch" class="input" style="width:250px;" placeholder="Поиск по автору, заказу, действию…" oninput="Desk.renderAuditTable()">
+              <select id="auditActionFilter" class="select" style="width:190px;" onchange="Desk.renderAuditTable()">
+                <option value="">Все события</option>
+                <option value="mounting_card">Монтажные карточки</option>
+                <option value="cash_report">Наличные</option>
+                <option value="stock">Склад / остатки</option>
+                <option value="order">Заказы и состав</option>
+                <option value="catalog">Прайс и снимки</option>
+                <option value="discount">Скидки</option>
+                <option value="backup">Бэкапы БД</option>
+              </select>
+              <button type="button" class="btn" onclick="Desk.loadAuditLog()">↻ Обновить</button>
+            </div>
+          </div>
+          <div class="card" style="padding:0; overflow:hidden;">
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Время</th>
+                    <th>Пользователь</th>
+                    <th>Событие</th>
+                    <th>Объект / №</th>
+                    <th>Описание</th>
+                  </tr>
+                </thead>
+                <tbody id="auditTableBody"></tbody>
               </table>
             </div>
           </div>
@@ -754,6 +1111,67 @@
     <div id="drawerOrderBody" class="drawer-body"></div>
   </aside>
 
+  <div id="dispatchModal" class="modal-backdrop hidden" onclick="if(event.target===this)Desk.closeDispatchModal()">
+    <div class="modal-card" style="max-width:520px;">
+      <div class="card-head">
+        <h3 id="dmModalTitle" class="card-title">Назначение рейса</h3>
+        <button type="button" class="icon-btn" onclick="Desk.closeDispatchModal()">✕</button>
+      </div>
+      <input type="hidden" id="dmOrderId">
+      <div id="dmOrderSummary" class="muted" style="font-size:12.5px; margin:-6px 0 12px;"></div>
+      <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:16px;">
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label">Дата выезда / отгрузки</label>
+            <input id="dmDate" class="input tabular" type="date">
+          </div>
+          <div>
+            <label class="field-label">Временное окно</label>
+            <select id="dmTimeSlot" class="select">
+              <option value="09:00-13:00">09:00–13:00 (Утро)</option>
+              <option value="13:00-17:00">13:00–17:00 (День)</option>
+              <option value="17:00-21:00">17:00–21:00 (Вечер)</option>
+              <option value="09:00-18:00">09:00–18:00 (Весь день)</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="field-label">Направление / шоссе</label>
+          <select id="dmZone" class="select"></select>
+        </div>
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label">Бригадир (из списка)</label>
+            <select id="dmForemanSel" class="select" onchange="Desk.onDmForemanSelect()">
+              <option value="">— Без привязки / только доставка —</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">Машина / экипаж</label>
+            <input id="dmVehicle" class="input" type="text" placeholder="Газель ПК МИШКА / Бригада 1">
+          </div>
+        </div>
+        <div class="form-grid-2">
+          <div>
+            <label class="field-label">Группа общего рейса (необяз.)</label>
+            <input id="dmTripGroup" class="input" type="text" placeholder="Например: Север-1">
+          </div>
+          <div>
+            <label class="field-label">Примечание логиста</label>
+            <input id="dmNote" class="input" type="text" placeholder="Манипулятор / звонить за 1 ч">
+          </div>
+        </div>
+      </div>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <button type="button" id="btnDmUnassign" class="btn btn-danger btn-sm hidden" onclick="Desk.unassignDispatchFromModal()">↩ Снять с рейса</button>
+        <div style="display:flex; gap:8px; margin-left:auto;">
+          <button type="button" class="btn" onclick="Desk.closeDispatchModal()">Отмена</button>
+          <button type="button" class="btn btn-primary" onclick="Desk.submitDispatchModal()">✅ Сохранить рейс</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="staffModal" class="modal-backdrop hidden" onclick="if(event.target===this)Desk.closeStaffModal()">
     <div class="modal-card">
       <div class="card-head">
@@ -793,6 +1211,11 @@
         <button type="button" class="btn btn-primary" onclick="Desk.createStaff()">Создать учётку</button>
       </div>
     </div>
+  </div>
+
+  <div id="photoLightbox" class="lightbox-backdrop hidden" onclick="Desk.closePhotoLightbox()">
+    <img id="photoLightboxImg" src="" alt="Фотоотчёт">
+    <div id="photoLightboxCaption" class="lightbox-caption"></div>
   </div>
 
   <div id="toastStack" class="toast-stack"></div>

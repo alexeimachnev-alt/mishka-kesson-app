@@ -383,6 +383,9 @@ def _serialize_order_for_ios(oid: str, order: dict, *, viewer_role: str = ROLE_A
     dto = {
         "id": str(oid),
         "clientName": str(order.get("client_name", "Заказчик")),
+        "partnerName": str(order.get("partner_name") or order.get("client_name") or "Заказчик"),
+        "partnerCompany": str(order.get("raw_data", {}).get("company") or ""),
+        "endClientName": str(order.get("end_client_name") or order.get("raw_data", {}).get("end_client_name") or order.get("raw_data", {}).get("customer_name") or ""),
         "email": str(order.get("raw_data", {}).get("email", "")) if role in (ROLE_ADMIN, ROLE_PARTNER) else "",
         "phone": str(order.get("phone", "Не указан")),
         "customerPhone": str(order.get("customer_phone") or order.get("raw_data", {}).get("customer_phone") or ""),
@@ -672,6 +675,93 @@ def api_ios_remove_item():
         persist_active_orders(order_id)
         sync_stock_on_order_items_changed(order_id, items)
         return jsonify({"status": "ok", "data": _serialize_order_for_ios(order_id, order, viewer_role=actor.get("role", ROLE_ADMIN))}), 200
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@orders_bp.route("/api/admin/update_item_qty", methods=["POST"])
+def api_admin_update_item_qty():
+    """Изменение количества позиции в активном заказе администратором с пересчётом итогов и резерва склада."""
+    try:
+        from warehouse_items import is_delivery_fee_item
+
+        data = request.json or {}
+        actor = _resolve_order_staff_actor(data)
+        if not actor or not can_manage_finances(actor.get("role")):
+            return jsonify({"status": "error", "message": "Менять состав и стоимость заказа может только администратор"}), 403
+
+        order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
+        item_index = data.get("item_index") if data.get("item_index") is not None else data.get("itemIndex")
+        if item_index is None:
+            return jsonify({"status": "error", "message": "item_index обязателен"}), 400
+        idx = int(item_index)
+
+        try:
+            new_qty = round(float(data.get("qty")), 3)
+        except (TypeError, ValueError):
+            return jsonify({"status": "error", "message": "Укажите корректное количество qty"}), 400
+
+        with get_order_lock(order_id):
+            order, oid = get_active_order(order_id)
+            if not order:
+                return jsonify({"status": "error", "message": "Заказ не найден"}), 404
+
+            raw_status = str(order.get("status", "active")).lower()
+            if raw_status in ("paid", "cancelled"):
+                return jsonify({"status": "error", "message": "Нельзя менять оплаченный или отменённый заказ"}), 400
+
+            items = order.get("items") or []
+            collected = order.get("collected") or []
+            if idx < 0 or idx >= len(items):
+                return jsonify({"status": "error", "message": "Позиция не найдена"}), 404
+
+            it = items[idx]
+            if is_delivery_fee_item(it):
+                return jsonify({"status": "error", "message": "Строку доставки нельзя редактировать здесь"}), 400
+
+            old_qty = float(it.get("qty", 1))
+            item_name = str(it.get("name", "Позиция"))
+
+            if len(collected) < len(items):
+                collected = list(collected) + [False] * (len(items) - len(collected))
+
+            if new_qty <= 0:
+                if len(items) <= 1:
+                    return jsonify({"status": "error", "message": "Нельзя удалить единственную позицию заказа"}), 400
+                del items[idx]
+                if idx < len(collected):
+                    del collected[idx]
+                summary_txt = f"Удалена позиция «{item_name}» из заказа #{oid}"
+            else:
+                it["qty"] = new_qty
+                summary_txt = f"Изменено кол-во «{item_name}» в #{oid}: {old_qty:g} → {new_qty:g}"
+
+            order["items"] = items
+            order["collected"] = collected
+            flags = recompute_order_composition_flags(items)
+            order.update(flags)
+            order["goods_subtotal"] = round(
+                sum(x["qty"] * x["price"] for x in items if not x.get("is_work") and not is_delivery_fee_item(x) and str(x.get("category") or "").lower() != "bonus"),
+                2,
+            )
+            order["works_subtotal"] = round(
+                sum(x["qty"] * x["price"] for x in items if x.get("is_work")),
+                2,
+            )
+            order["total_sum"] = round(sum(x["qty"] * x["price"] for x in items), 2)
+            ACTIVE_ORDERS[oid] = order
+            persist_active_orders(oid)
+
+        sync_stock_on_order_items_changed(oid, items)
+        log_audit_event(
+            str(actor.get("email") or actor.get("id")),
+            "order_item_qty",
+            oid,
+            summary_txt,
+            old_value={"index": idx, "qty": old_qty},
+            new_value={"index": idx, "qty": new_qty, "total_sum": order["total_sum"]},
+        )
+        return jsonify({"status": "ok", "data": _serialize_order_for_ios(oid, order, viewer_role=actor.get("role", ROLE_ADMIN))}), 200
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 
@@ -1272,14 +1362,26 @@ def api_v2_order_mounting_card(order_id):
             if "to_office_manual" in data:
                 v = data.get("to_office_manual")
                 order["to_office_manual"] = None if (v is None or str(v).strip() == "") else float(v)
-            if "client_name" in data:
-                raw["end_client_name"] = str(data.get("client_name") or "").strip()
+            if "client_name" in data or "end_client_name" in data:
+                cn_val = str(data.get("end_client_name") if "end_client_name" in data else data.get("client_name") or "").strip()
+                order["end_client_name"] = cn_val
+                raw["end_client_name"] = cn_val
+            if "partner_name" in data:
+                pn_val = str(data.get("partner_name") or "").strip()
+                order["partner_name"] = pn_val
+                raw["partner_name"] = pn_val
+            if "partner_phone" in data:
+                pp_val = str(data.get("partner_phone") or "").strip()
+                if pp_val:
+                    order["phone"] = pp_val
+                    raw["phone"] = pp_val
             if "client_phone" in data:
                 cp = str(data.get("client_phone") or "").strip()
                 order["customer_phone"] = cp
                 raw["customer_phone"] = cp
             if "address" in data:
-                addr = str(data.get("address") or "").strip()
+                import re as _re
+                addr = _re.sub(r"\s*\(Геоточка:[^)]*\)\s*$", "", str(data.get("address") or "").strip()).strip()
                 order["delivery_address"] = addr
                 raw["delivery_address"] = addr
             if "geopoint" in data or "delivery_lat" in data or "delivery_lon" in data:
