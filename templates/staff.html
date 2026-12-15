@@ -414,10 +414,11 @@
           <span>＋ Создать новый заказ (как клиент)</span>
         </a>
       </div>
-      <div class="seg-bar" style="grid-template-columns:1fr 1fr 1fr;">
+      <div class="seg-bar" style="grid-template-columns:1fr 1fr 1fr 1fr;">
         <button type="button" class="seg-btn active" id="admTabOrders" onclick="switchAdminTab('orders')">Заказы</button>
         <button type="button" class="seg-btn" id="admTabRoles" onclick="switchAdminTab('roles')">Доступы TG</button>
         <button type="button" class="seg-btn" id="admTabPartners" onclick="switchAdminTab('partners')">Партнёры</button>
+        <button type="button" class="seg-btn" id="admTabAbandoned" onclick="switchAdminTab('abandoned')">Черновики</button>
       </div>
 
       <div id="admOrdersSec">
@@ -449,6 +450,17 @@
               3. После перезапуска сотрудник нажимает <code>/start</code> или <code>/staff</code> и сразу попадает в свой кабинет.
             </div>
           </div>
+        </div>
+      </div>
+
+      <div id="admAbandonedSec" class="hidden">
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px;">
+            <div><span class="eyebrow">Возврат клиентов</span><h3 style="margin:0;">Незавершённые оформления</h3></div>
+            <button type="button" class="btn-secondary" style="width:auto; min-height:36px; padding:4px 12px;" onclick="loadAdminOrderDrafts()">↻ Обновить</button>
+          </div>
+          <div id="admDraftStats" class="sub-box">Загрузка статистики…</div>
+          <div id="admDraftList"></div>
         </div>
       </div>
 
@@ -1001,13 +1013,37 @@
     // =========================================================================
     function switchAdminTab(tab) {
       haptic('select');
-      ['orders', 'roles', 'partners'].forEach(k => {
+      ['orders', 'roles', 'partners', 'abandoned'].forEach(k => {
         const cap = k.charAt(0).toUpperCase() + k.slice(1);
         document.getElementById('admTab' + cap).classList.toggle('active', k === tab);
         document.getElementById('adm' + cap + 'Sec').classList.toggle('hidden', k !== tab);
       });
       if (tab === 'roles') loadAdminEnvRoles();
       if (tab === 'partners') loadAdminPartners();
+      if (tab === 'abandoned') loadAdminOrderDrafts();
+    }
+
+    async function loadAdminOrderDrafts() {
+      const statsBox = document.getElementById('admDraftStats');
+      const listBox = document.getElementById('admDraftList');
+      if (!statsBox || !listBox) return;
+      statsBox.textContent = 'Загрузка…';
+      listBox.innerHTML = '';
+      try {
+        const r = await fetch('/api/admin/order-drafts', { headers: authHeaders() });
+        const d = await r.json();
+        if (!r.ok || d.status !== 'ok') throw new Error(d.message || 'Не удалось загрузить черновики');
+        const st = d.stats || {};
+        statsBox.innerHTML = `<b>Открыто:</b> ${Number(st.total || 0)} · <b>Сумма:</b> ${Number(st.amount || 0).toLocaleString('ru-RU')} ₽ · <b>Без напоминаний:</b> ${Number(st.untouched || 0)} · <b>Оформлено:</b> ${Number(st.converted || 0)}`;
+        const rows = Array.isArray(d.drafts) ? d.drafts : [];
+        if (!rows.length) { listBox.innerHTML = '<div class="empty-state">Незавершённых оформлений пока нет.</div>'; return; }
+        listBox.innerHTML = rows.map(x => {
+          const stt = x.state || {}; const items = Array.isArray(stt.items) ? stt.items : [];
+          const preview = items.slice(0, 4).map(i => `${esc(i.name || i.title || 'Позиция')} × ${Number(i.qty || 1)}`).join('<br>');
+          const date = x.updated_ts ? new Date(Number(x.updated_ts) * 1000).toLocaleString('ru-RU') : '—';
+          return `<div class="order-row"><div style="display:flex;justify-content:space-between;gap:8px;"><b>${esc(x.client_name || x.email || x.user_id || 'Клиент')}</b><b>${Number(x.total_sum || 0).toLocaleString('ru-RU')} ₽</b></div><div class="muted" style="font-size:.76rem;">${esc(x.title || 'Черновик')} · ${esc(x.order_kind || 'client')} · ${date}</div><div style="font-size:.8rem;margin-top:6px;">${preview || 'Состав пока не указан'}</div><div class="muted" style="font-size:.74rem;margin-top:5px;">Напоминаний отправлено: ${Number(x.reminder_stage || 0)} из 3</div></div>`;
+        }).join('');
+      } catch (e) { statsBox.textContent = e.message; }
     }
 
     async function loadAdminWorkspace(autoOpenId = '') {

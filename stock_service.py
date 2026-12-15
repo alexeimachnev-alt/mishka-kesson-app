@@ -178,6 +178,12 @@ def reserve_stock_for_order(order_id: str, items: list):
                     (sku, name, qty, now),
                 )
             else:
+                stock_qty = float(row["stock_qty"] or 0)
+                reserved_qty = float(row["reserved_qty"] or 0)
+                available = round(stock_qty - reserved_qty, 3)
+                tracked = stock_qty > 0 or reserved_qty > 0 or float(row["min_stock"] or 0) > 0
+                if tracked and available < qty:
+                    raise ValueError(f"Недостаточно остатка по позиции «{name}» ({sku}): доступно {available:g}, требуется {qty:g}")
                 new_res = round(float(row["reserved_qty"] or 0) + qty, 3)
                 conn.execute(
                     "UPDATE stock_items SET reserved_qty = ?, updated_at = ? WHERE sku = ?",
@@ -293,8 +299,8 @@ def _check_and_alert_low_stock(skus: list):
         if bot_token and not bot_token.startswith("0:"):
             admin_ids = [
                 int(os.getenv("ADMIN_CHAT_ID", "551209811")),
-                int(os.getenv("SECOND_ADMIN_CHAT_ID", "447208738")),
-                int(os.getenv("THIRD_ADMIN_CHAT_ID", "840231919")),
+                int(os.getenv("SECOND_ADMIN_CHAT_ID", "840231919")),
+                int(os.getenv("THIRD_ADMIN_CHAT_ID", "447208738")),
             ]
             for aid in set(admin_ids):
                 try:

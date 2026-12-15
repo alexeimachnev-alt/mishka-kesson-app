@@ -43,6 +43,7 @@ from audit_store import log_audit_event, get_audit_log
 from excel_catalog import export_analytics_xlsx_bytes
 from stock_service import list_stock_items, set_stock_levels, get_public_stock_map
 from retention_worker import get_retention_stats, run_retention_cycle_now
+from order_drafts import list_abandoned_order_drafts, order_draft_stats
 
 admin_bp = Blueprint("admin_bp", __name__)
 
@@ -308,6 +309,14 @@ def api_admin_audit_log():
         return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
     limit = int(request.args.get("limit", 80))
     return jsonify({"status": "ok", "entries": get_audit_log(limit=limit)}), 200
+
+
+@admin_bp.route("/api/admin/order-drafts", methods=["GET"])
+def api_admin_order_drafts():
+    ok, _ = check_admin_access()
+    if not ok:
+        return jsonify({"status": "error", "message": "Доступ запрещён"}), 403
+    return jsonify({"status": "ok", "stats": order_draft_stats(), "drafts": list_abandoned_order_drafts()}), 200
 
 
 @admin_bp.route("/api/admin/retention/stats", methods=["GET"])

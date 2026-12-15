@@ -14,8 +14,8 @@ except Exception:
 
 # Администраторы склада «МИШКА»
 ADMIN_1 = int(os.getenv("ADMIN_CHAT_ID", "551209811"))
-ADMIN_2 = int(os.getenv("SECOND_ADMIN_CHAT_ID", "447208738"))
-ADMIN_3 = int(os.getenv("THIRD_ADMIN_CHAT_ID", "840231919"))
+ADMIN_2 = int(os.getenv("SECOND_ADMIN_CHAT_ID", "840231919"))
+ADMIN_3 = int(os.getenv("THIRD_ADMIN_CHAT_ID", "447208738"))
 ADMIN_CHAT_IDS = [ADMIN_1, ADMIN_2, ADMIN_3]
 
 GOOGLE_SHEET_WEBHOOK = os.getenv("GOOGLE_SHEET_WEBHOOK", "").strip()

@@ -174,6 +174,30 @@ def init_db_and_migrate():
                     notified_ts REAL DEFAULT 0
                 );
 
+                CREATE TABLE IF NOT EXISTS order_drafts (
+                    draft_id TEXT PRIMARY KEY,
+                    owner_key TEXT NOT NULL,
+                    user_id TEXT DEFAULT '',
+                    email TEXT DEFAULT '',
+                    phone TEXT DEFAULT '',
+                    client_name TEXT DEFAULT '',
+                    actor_role TEXT DEFAULT 'client',
+                    order_kind TEXT DEFAULT 'client',
+                    title TEXT DEFAULT '',
+                    state_json TEXT NOT NULL,
+                    total_sum REAL DEFAULT 0,
+                    status TEXT DEFAULT 'open',
+                    started_ts REAL NOT NULL,
+                    updated_ts REAL NOT NULL,
+                    next_reminder_ts REAL DEFAULT 0,
+                    reminder_stage INTEGER DEFAULT 0,
+                    last_reminder_ts REAL DEFAULT 0,
+                    converted_order_id TEXT DEFAULT '',
+                    closed_ts REAL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_order_drafts_status_due ON order_drafts(status, next_reminder_ts);
+                CREATE INDEX IF NOT EXISTS idx_order_drafts_owner ON order_drafts(owner_key, status);
+
                 CREATE TABLE IF NOT EXISTS referral_partners (
                     partner_id TEXT PRIMARY KEY,
                     promo_code TEXT UNIQUE NOT NULL,

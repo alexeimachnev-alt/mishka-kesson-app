@@ -10,6 +10,7 @@ import threading
 import time
 import requests
 from db_layer import init_db_and_migrate, db_session
+from order_drafts import due_order_drafts, mark_order_draft_reminded, defer_order_draft_reminder
 
 ABANDONED_DELAY_SECONDS = int(os.getenv("ABANDONED_CART_DELAY_SEC", "7200"))
 MAINTENANCE_DELAY_SECONDS = int(os.getenv("MAINTENANCE_REMINDER_DAYS", "330")) * 86400
@@ -128,6 +129,40 @@ def run_retention_cycle_now(force_all: bool = False) -> dict:
 
     sent_abandoned = 0
     sent_maintenance = 0
+    sent_order_draft_reminders = 0
+
+    # Три напоминания о незавершённом заказе: через 1, 3 и 6 часов от начала.
+    # Состояние каждого шага хранится в SQLite и переживает перезапуск процесса.
+    for draft in due_order_drafts(now=now, limit=100):
+        stage = int(draft.get("reminder_stage") or 0) + 1
+        if stage > 3:
+            continue
+        total_s = f"{float(draft.get('total_sum') or 0):,.0f}".replace(",", " ")
+        title = str(draft.get("title") or "Ваш заказ")
+        msg = (
+            f"👋 <b>Вы не завершили оформление заказа в ПК «МИШКА»</b>\n\n"
+            f"{title}\n"
+            f"Предварительная сумма: <b>{total_s} ₽</b>\n\n"
+            f"Ваш черновик сохранён. Вернитесь в приложение и продолжите оформление."
+        )
+        delivered = False
+        uid = str(draft.get("user_id") or "")
+        if uid.isdigit():
+            delivered = _send_tg_message(uid, msg, webapp_url=webapp_url)
+        email = str(draft.get("email") or "").strip().lower()
+        if email:
+            try:
+                from ios_push import send_push_to_email
+                if send_push_to_email(email, "Вы не завершили оформление заказа", f"Черновик сохранён. Сумма: {total_s} ₽. Вернитесь в приложение."):
+                    delivered = True
+            except Exception:
+                pass
+        # Не теряем задачу при временной недоступности канала: повторим на следующем цикле.
+        if delivered:
+            mark_order_draft_reminded(str(draft["draft_id"]), stage, now=now)
+            sent_order_draft_reminders += 1
+        else:
+            defer_order_draft_reminder(str(draft["draft_id"]), now=now)
 
     with db_session() as conn:
         cutoff = now if force_all else (now - ABANDONED_DELAY_SECONDS)
@@ -199,17 +234,20 @@ def run_retention_cycle_now(force_all: bool = False) -> dict:
     return {
         "sent_abandoned": sent_abandoned,
         "sent_maintenance": sent_maintenance,
+        "sent_order_draft_reminders": sent_order_draft_reminders,
     }
 
 
 def get_retention_stats() -> dict:
     init_db_and_migrate()
     with db_session() as conn:
+        pending_order_drafts = conn.execute("SELECT COUNT(*) FROM order_drafts WHERE status='open'").fetchone()[0]
         pending_carts = conn.execute("SELECT COUNT(*) FROM abandoned_carts WHERE notified_ts = 0").fetchone()[0]
         notified_carts = conn.execute("SELECT COUNT(*) FROM abandoned_carts WHERE notified_ts > 0").fetchone()[0]
         pending_to = conn.execute("SELECT COUNT(*) FROM maintenance_reminders WHERE notified_ts = 0").fetchone()[0]
         notified_to = conn.execute("SELECT COUNT(*) FROM maintenance_reminders WHERE notified_ts > 0").fetchone()[0]
     return {
+        "order_drafts_open": pending_order_drafts,
         "abandoned_pending": pending_carts,
         "abandoned_notified": notified_carts,
         "maintenance_pending": pending_to,

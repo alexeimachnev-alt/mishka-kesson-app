@@ -232,6 +232,14 @@ def save_client_draft(payload: dict) -> dict:
         "state": payload.get("state") or {},
     }
     with db_session() as conn:
+        existing = conn.execute("SELECT owner_keys_json FROM drafts WHERE draft_id = ?", (draft_id,)).fetchone()
+        if existing:
+            try:
+                existing_keys = set(json.loads(existing["owner_keys_json"] or "[]"))
+            except Exception:
+                existing_keys = set()
+            if not existing_keys.intersection(set(owner_keys)):
+                raise PermissionError("Черновик принадлежит другому пользователю")
         conn.execute(
             """INSERT OR REPLACE INTO drafts
                (draft_id, title, updated_at, total_sum, items_count, owner_keys_json, state_json)
@@ -249,8 +257,20 @@ def save_client_draft(payload: dict) -> dict:
     return record
 
 
-def delete_client_draft(draft_id: str) -> bool:
+def delete_client_draft(draft_id: str, user_id: str = "", email: str = "", phone: str = "") -> bool:
     init_db_and_migrate()
+    keys = _draft_owner_keys(user_id, email, phone)
+    if not keys:
+        return False
     with db_session() as conn:
+        row = conn.execute("SELECT owner_keys_json FROM drafts WHERE draft_id = ?", (str(draft_id or ""),)).fetchone()
+        if not row:
+            return False
+        try:
+            owners = set(json.loads(row["owner_keys_json"] or "[]"))
+        except Exception:
+            owners = set()
+        if not owners.intersection(set(keys)):
+            return False
         cur = conn.execute("DELETE FROM drafts WHERE draft_id = ?", (str(draft_id or ""),))
         return cur.rowcount > 0

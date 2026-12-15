@@ -63,6 +63,7 @@ from stock_service import (
     sync_stock_on_order_items_changed,
 )
 from retention_worker import record_abandoned_cart, schedule_maintenance_reminder
+from order_drafts import save_order_draft, list_my_order_drafts, delete_my_order_draft, convert_order_draft, convert_latest_order_draft
 
 orders_bp = Blueprint("orders_bp", __name__)
 
@@ -105,21 +106,29 @@ def api_calculate():
     except Exception:
         pass
 
-    if data.get("track_abandoned") and (uid or email or phone) and total > 0:
+    draft_id = ""
+    if total > 0:
         try:
-            record_abandoned_cart(
-                user_id=str(uid or ""),
-                email=email,
-                phone=phone,
-                client_name=str(data.get("client_name") or ""),
-                total_sum=round(total, 2),
-                items=items,
-                state=data,
-            )
-        except Exception:
-            pass
+            actor = resolve_authenticated_actor(data)
+            if actor:
+                draft = save_order_draft(actor, {
+                    "draft_id": data.get("draft_id"),
+                    "title": data.get("draft_title") or "Незавершённый заказ",
+                    "client_name": data.get("client_name") or actor.get("name"),
+                    "total_sum": round(total, 2),
+                    "state": {"form": {k: v for k, v in data.items() if str(k).lower() not in ("init_data", "access_token", "token", "password")}, "items": items, "total_sum": round(total, 2)},
+                })
+                draft_id = draft.get("draft_id", "")
+        except Exception as draft_err:
+            print(f"[ORDER DRAFT SAVE WARN] {draft_err}")
+        if data.get("track_abandoned"):
+            try:
+                record_abandoned_cart(user_id=str(uid or ""), email=email, phone=phone,
+                    client_name=str(data.get("client_name") or ""), total_sum=round(total, 2), items=items, state=data)
+            except Exception:
+                pass
 
-    return jsonify({"items": items, "total": round(total, 2), "personal_modifier": mod_pct, "promo_applied": promo_info, "status": "success"})
+    return jsonify({"items": items, "total": round(total, 2), "personal_modifier": mod_pct, "promo_applied": promo_info, "draft_id": draft_id, "status": "success"})
 
 
 @orders_bp.route("/api/calculate_delivery", methods=["POST"])
@@ -228,23 +237,21 @@ def api_generate_quote_pdf():
 
 @orders_bp.route("/api/drafts", methods=["GET", "POST"])
 def api_client_drafts():
+    """Совместимый API облачных черновиков смет; доступ строго по владельцу."""
     try:
         load_ios_users()
-        actor = user_from_bearer(request, IOS_USERS_DB, builtin_staff_accounts_live())
+        data = (request.json or {}) if request.method == "POST" else {}
+        actor = resolve_authenticated_actor(data)
+        if not actor:
+            return jsonify({"status": "error", "message": "Требуется авторизация для работы с черновиками"}), 401
+        uid, email, phone = str(actor.get("id") or ""), str(actor.get("email") or ""), str(actor.get("phone") or "")
         if request.method == "GET":
-            uid = (actor or {}).get("id") or request.args.get("user_id", "")
-            email = (actor or {}).get("email") or request.args.get("email", "")
-            phone = (actor or {}).get("phone") or request.args.get("phone", "")
-            drafts = list_client_drafts(user_id=str(uid), email=str(email), phone=str(phone))
-            return jsonify({"status": "ok", "drafts": drafts}), 200
-
-        data = request.json or {}
-        if actor:
-            data.setdefault("user_id", actor.get("id"))
-            data.setdefault("email", actor.get("email"))
-            data.setdefault("phone", actor.get("phone"))
+            return jsonify({"status": "ok", "drafts": list_client_drafts(user_id=uid, email=email, phone=phone)}), 200
+        data.update({"user_id": uid, "email": email, "phone": phone})
         saved = save_client_draft(data)
         return jsonify({"status": "ok", "draft": saved}), 200
+    except PermissionError as e:
+        return jsonify({"status": "error", "message": str(e)}), 403
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
 
@@ -252,10 +259,40 @@ def api_client_drafts():
 @orders_bp.route("/api/drafts/<draft_id>", methods=["DELETE"])
 def api_delete_client_draft(draft_id):
     try:
-        ok = delete_client_draft(draft_id)
-        return jsonify({"status": "ok" if ok else "not_found"}), 200
+        actor = resolve_authenticated_actor(request.json or {})
+        if not actor:
+            return jsonify({"status": "error", "message": "Требуется авторизация"}), 401
+        ok = delete_client_draft(draft_id, user_id=str(actor.get("id") or ""), email=str(actor.get("email") or ""), phone=str(actor.get("phone") or ""))
+        return jsonify({"status": "ok" if ok else "not_found"}), 200 if ok else 404
     except Exception as e:
         return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@orders_bp.route("/api/order-drafts", methods=["GET", "POST"])
+def api_order_drafts():
+    try:
+        data = (request.json or {}) if request.method == "POST" else {}
+        actor = resolve_authenticated_actor(data)
+        if not actor:
+            return jsonify({"status": "error", "message": "Требуется авторизация"}), 401
+        if request.method == "GET":
+            return jsonify({"status": "ok", "drafts": list_my_order_drafts(actor)}), 200
+        return jsonify({"status": "ok", "draft": save_order_draft(actor, data)}), 200
+    except PermissionError as e:
+        return jsonify({"status": "error", "message": str(e)}), 403
+    except ValueError as e:
+        return jsonify({"status": "error", "message": str(e)}), 400
+    except Exception as e:
+        return jsonify({"status": "error", "message": str(e)}), 500
+
+
+@orders_bp.route("/api/order-drafts/<draft_id>", methods=["DELETE"])
+def api_delete_order_draft(draft_id):
+    actor = resolve_authenticated_actor(request.json or {})
+    if not actor:
+        return jsonify({"status": "error", "message": "Требуется авторизация"}), 401
+    ok = delete_my_order_draft(actor, draft_id)
+    return jsonify({"status": "ok" if ok else "not_found"}), 200 if ok else 404
 
 
 def _repeat_params_for_ios(order: dict) -> dict:
@@ -844,6 +881,14 @@ def handle_miniapp_order():
                 print(f"[PROMO APPLY WARN] {pr_err}")
 
         order_id, admin_text, client_text, total_sum = build_order_payload(data)
+        if actor:
+            try:
+                if data.get("draft_id"):
+                    convert_order_draft(actor, str(data.get("draft_id")), str(order_id))
+                else:
+                    convert_latest_order_draft(actor, str(order_id))
+            except Exception as draft_err:
+                print(f"[ORDER DRAFT CONVERT WARN] {draft_err}")
 
         if promo_meta and order_id in ACTIVE_ORDERS:
             ACTIVE_ORDERS[order_id]["referral_partner_id"] = promo_meta["partner_id"]
