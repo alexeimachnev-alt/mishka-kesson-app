@@ -1361,12 +1361,15 @@
 
     <!-- ПАНЕЛЬ ВЛАДЕЛЬЦА (АДМИН МОЖЕТ ОФОРМЛЯТЬ ЗАКАЗЫ КАК КЛИЕНТ ИЛИ ОТКРЫТЬ КАБИНЕТ /staff) -->
     <div id="ownerAdminTopBar" style="display:none; margin-bottom:14px;">
-      <div class="grid-2">
+      <div class="grid-2" style="grid-template-columns:repeat(3, 1fr);">
         <button type="button" id="btnToggleOwnerAdmin" class="admin-bar-btn" onclick="toggleOwnerAdminPanel(event)">
           <span>👑 Прайс и карточки</span>
         </button>
         <a href="/staff" class="admin-bar-btn" style="text-decoration:none; border-color:rgba(10,132,255,0.38); background:rgba(10,132,255,0.12); color:#60A5FA;">
-          <span>📋 Кабинет (/staff)</span>
+          <span>📋 Кабинет</span>
+        </a>
+        <a href="/desk" class="admin-bar-btn" style="text-decoration:none; border-color:rgba(16,185,129,0.42); background:rgba(16,185,129,0.12); color:#34D399;">
+          <span>🖥 ПК-версия</span>
         </a>
       </div>
     </div>
