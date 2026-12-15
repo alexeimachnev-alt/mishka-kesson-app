@@ -321,7 +321,7 @@
         <span class="brand-title" id="headerTitle">Кабинет МИШКА</span>
       </div>
       <div style="display:flex; align-items:center; gap:8px;">
-        <a href="/desk" id="btnOpenDesktop" class="btn-secondary hidden" style="width:auto; min-height:34px; padding:4px 11px; font-size:0.74rem; border-color:rgba(10,132,255,0.42); background:rgba(10,132,255,0.14); color:#60A5FA;">🖥 ПК-версия</a>
+        <a href="/desk" id="btnOpenDesktop" onclick="return openDesktopInBrowser(event)" class="btn-secondary hidden" style="width:auto; min-height:34px; padding:4px 11px; font-size:0.74rem; border-color:rgba(10,132,255,0.42); background:rgba(10,132,255,0.14); color:#60A5FA;">🖥 ПК-версия</a>
         <span class="role-pill hidden" id="headerRolePill"></span>
         <button type="button" id="btnLogout" class="btn-secondary hidden" style="width:auto; min-height:34px; padding:4px 10px; font-size:0.74rem;" onclick="logoutStaff()">Выйти</button>
       </div>
@@ -612,6 +612,33 @@
       }
     }
 
+
+    async function openDesktopInBrowser(ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+      let targetUrl = window.location.origin + '/desk';
+      try {
+        const res = await fetch('/api/desk/browser_handoff', {
+          method: 'POST',
+          headers: authHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({})
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.url) targetUrl = data.url;
+        }
+      } catch (e) {}
+      if (tg && typeof tg.openLink === 'function') {
+        try {
+          tg.openLink(targetUrl, { try_instant_view: false });
+          return false;
+        } catch (e) {}
+      }
+      const w = window.open(targetUrl, '_blank', 'noopener');
+      if (!w) window.location.href = targetUrl;
+      return false;
+    }
+
     async function logoutStaff() {
       try {
         await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders() });
@@ -892,7 +919,10 @@
       const mats = c.materials || [];
       const wrks = c.works || [];
       const cashReports = c.cash_reports || [];
-      const navUrl = `https://yandex.ru/navi?text=${encodeURIComponent(c.address || '')}`;
+      const navUrl = c.yandex_navi_url || c.yandex_maps_url || `https://yandex.ru/navi?text=${encodeURIComponent(c.address || '')}`;
+      const geoLine = c.geopoint
+        ? `<div><b>Геоточка:</b> <code class="tabular">${esc(c.geopoint)}</code>${c.delivery_distance_km ? ` (${Math.round(Number(c.delivery_distance_km))} км)` : ''}${c.yandex_maps_url ? ` · <a href="${esc(c.yandex_maps_url)}" target="_blank" style="color:var(--accent);">Карта ↗</a>` : ''}</div>`
+        : '';
 
       const photoStageSummary = PHOTO_STAGES.map(st => {
         const cnt = photos.filter(p => p.stage === st.key).length;
@@ -908,6 +938,7 @@
 
         <div class="sub-box" style="font-size:0.84rem; line-height:1.55;">
           <div><b>Адрес объекта:</b> ${esc(c.address || '—')}</div>
+          ${geoLine}
           <div><b>Дата монтажа:</b> ${esc(c.mounting_date || '—')}</div>
           <div><b>Клиент:</b> ${esc(c.client_name || '—')} · <a href="tel:${esc(c.client_phone)}" style="color:var(--accent);">${esc(c.client_phone || '—')}</a></div>
           <div><b>B2B-партнёр:</b> ${esc(c.partner_name || '—')} · <a href="tel:${esc(c.partner_phone)}" style="color:var(--accent);">${esc(c.partner_phone || '—')}</a></div>
@@ -1137,6 +1168,7 @@
 
         <div class="sub-box" style="font-size:0.82rem; line-height:1.5;">
           <div><b>Адрес:</b> ${esc(c.address || '—')}</div>
+          ${c.geopoint ? `<div><b>Геоточка:</b> <code class="tabular">${esc(c.geopoint)}</code>${c.delivery_distance_km ? ` (${Math.round(Number(c.delivery_distance_km))} км)` : ''}${c.yandex_navi_url ? ` · <a href="${esc(c.yandex_navi_url)}" target="_blank" style="color:var(--accent);">Навигатор ↗</a>` : ''}${c.yandex_maps_url ? ` · <a href="${esc(c.yandex_maps_url)}" target="_blank" style="color:var(--accent);">Карта ↗</a>` : ''}</div>` : ''}
           <div><b>Клиент:</b> ${esc(c.client_name || '—')} · ${esc(c.client_phone || '—')}</div>
           <div><b>B2B-партнёр:</b> ${esc(c.partner_name || '—')} · ${esc(c.partner_phone || '—')}</div>
           <div><b>Дата монтажа:</b> ${esc(c.mounting_date || '—')}</div>

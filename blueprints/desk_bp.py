@@ -4,6 +4,8 @@ import csv
 import datetime
 import io
 import json
+import os
+import secrets
 import urllib.parse
 from flask import Blueprint, jsonify, make_response, render_template, request, send_file
 
@@ -34,6 +36,7 @@ from ios_auth_helpers import (
 )
 from order_drafts import list_abandoned_order_drafts, order_draft_stats
 from stock_service import list_stock_items
+from storage_utils import get_public_base_url
 from warehouse_items import is_delivery_fee_item, is_physical_goods_item, sync_delivery_collected_flags
 
 desk_bp = Blueprint("desk_bp", __name__)
@@ -937,3 +940,144 @@ def api_desk_export_orders_csv():
         as_attachment=True,
         download_name=f"mishka_orders_{datetime.datetime.now().strftime('%Y%m%d_%H%M')}.csv",
     )
+
+
+def create_browser_handoff_url(
+    user_id: str,
+    *,
+    email: str = "",
+    name: str = "",
+    role: str = ROLE_ADMIN,
+    base_url: str = "",
+    ttl_seconds: int = 300,
+) -> tuple[str, str]:
+    """Создаёт одноразовый handoff-токен в SQLite и возвращает (full_url, raw_code)."""
+    from db_layer import db_store_session
+    from ios_auth_helpers import hash_token
+
+    uid = str(user_id or "").strip()
+    em = str(email or "").strip().lower()
+    clean_name = str(name or "").replace("|", " ").strip()[:80]
+    norm_role = normalize_role(role)
+
+    code = f"mkh_{secrets.token_urlsafe(32)}"
+    db_store_session(
+        hash_token(code),
+        user_email=f"handoff:{em}|{clean_name}",
+        user_id=uid,
+        role=norm_role,
+        ttl_seconds=max(60, int(ttl_seconds or 300)),
+    )
+
+    base = (str(base_url or "").strip().rstrip("/") or get_public_base_url())
+    if base.startswith("http://") and "onrender.com" in base:
+        base = "https://" + base[len("http://"):]
+    return f"{base}/desk?handoff={code}", code
+
+
+@desk_bp.route("/api/desk/browser_handoff", methods=["POST"])
+def api_desk_browser_handoff():
+    """Создаёт одноразовую ссылку (TTL 180 сек) для бесшовного открытия /desk во внешнем браузере на весь экран."""
+    data = request.json if request.is_json else {}
+    actor = resolve_authenticated_actor(data or {})
+    if not actor:
+        return jsonify({"status": "error", "message": "Требуется авторизация"}), 401
+    if actor.get("blocked"):
+        return jsonify({"status": "error", "message": "Аккаунт заблокирован"}), 403
+
+    base = get_public_base_url(request_url_root=request.url_root)
+    fwd_proto = str(request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+    if base.startswith("http://") and (fwd_proto == "https" or "onrender.com" in base):
+        base = "https://" + base[len("http://"):]
+
+    url, _ = create_browser_handoff_url(
+        str(actor.get("id") or ""),
+        email=str(actor.get("email") or ""),
+        name=str(actor.get("name") or ""),
+        role=normalize_role(actor.get("role")),
+        base_url=base,
+        ttl_seconds=180,
+    )
+    return jsonify({
+        "status": "ok",
+        "url": url,
+        "expires_in": 180,
+    }), 200
+
+
+@desk_bp.route("/api/desk/browser_handoff/exchange", methods=["POST"])
+def api_desk_browser_handoff_exchange():
+    """Обменивает одноразовый код перехода на постоянный Bearer-токен для браузера."""
+    from blueprints.shared import builtin_staff_accounts_live
+    from db_layer import db_lookup_session, db_revoke_session
+    from ios_auth_helpers import hash_token, issue_session_token, user_payload_from_record
+
+    data = request.json if request.is_json else {}
+    code = str((data or {}).get("handoff") or "").strip()
+    if not code or len(code) < 16:
+        return jsonify({"status": "error", "message": "Некорректный код перехода"}), 400
+
+    th = hash_token(code)
+    sess = db_lookup_session(th)
+    if not sess:
+        return jsonify({"status": "error", "message": "Ссылка для входа устарела или уже использована"}), 401
+
+    raw_em_field = str(sess.get("user_email") or "")
+    if not raw_em_field.startswith("handoff:"):
+        return jsonify({"status": "error", "message": "Некорректный тип токена"}), 401
+
+    # Немедленно гасим одноразовый код
+    db_revoke_session(th)
+
+    tail = raw_em_field[len("handoff:"):]
+    em_part, name_part = (tail.split("|", 1) + [""])[:2]
+    em_norm = em_part.strip().lower()
+    uid = str(sess.get("user_id") or "").strip()
+
+    load_ios_users()
+    merged = {**builtin_staff_accounts_live(), **IOS_USERS_DB}
+
+    actor = None
+    if em_norm and em_norm in merged and not merged[em_norm].get("blocked"):
+        actor = dict(merged[em_norm])
+        actor["role"] = normalize_role(actor.get("role"))
+
+    if not actor and uid:
+        try:
+            from staff_env_roles import resolve_env_role_for_tg_id
+            env_actor = resolve_env_role_for_tg_id(uid)
+            if env_actor:
+                actor = dict(env_actor)
+        except Exception:
+            pass
+
+    if not actor and uid:
+        for rec in merged.values():
+            if str(rec.get("id") or "").strip() == uid and not rec.get("blocked"):
+                actor = dict(rec)
+                actor["role"] = normalize_role(actor.get("role"))
+                break
+
+    if not actor:
+        actor = {
+            "id": uid or em_norm,
+            "email": em_norm,
+            "name": name_part or "Пользователь",
+            "role": normalize_role(sess.get("role", ROLE_PARTNER)),
+            "approval_status": "approved",
+        }
+
+    if actor.get("blocked"):
+        return jsonify({"status": "error", "message": "Аккаунт заблокирован"}), 403
+
+    sess_email_key = str(actor.get("email") or "").strip().lower() or f"tg_session:{actor.get('id') or uid}"
+    session_token = issue_session_token(
+        str(actor.get("id") or uid or sess_email_key),
+        email=sess_email_key,
+        role=normalize_role(actor.get("role")),
+    )
+    actor_with_tok = dict(actor)
+    actor_with_tok["token"] = session_token
+    payload = user_payload_from_record(actor_with_tok)
+    payload["token"] = session_token
+    return jsonify({"status": "ok", "data": payload}), 200

@@ -1368,7 +1368,7 @@
         <a href="/staff" class="admin-bar-btn" style="text-decoration:none; border-color:rgba(10,132,255,0.38); background:rgba(10,132,255,0.12); color:#60A5FA;">
           <span>📋 Кабинет</span>
         </a>
-        <a href="/desk" class="admin-bar-btn" style="text-decoration:none; border-color:rgba(16,185,129,0.42); background:rgba(16,185,129,0.12); color:#34D399;">
+        <a href="/desk" class="admin-bar-btn" onclick="return openDesktopInBrowser(event)" style="text-decoration:none; border-color:rgba(16,185,129,0.42); background:rgba(16,185,129,0.12); color:#34D399;">
           <span>🖥 ПК-версия</span>
         </a>
       </div>
@@ -1833,11 +1833,14 @@
       <div class="card">
         <span class="card-eyebrow">Услуги бригады</span>
         <div class="card-title">Монтажные и земляные работы</div>
+        <div class="field-hint" style="margin:-4px 0 12px; color:var(--text-secondary);">📍 Указанные цены на монтажные работы входят в <b>150 км</b> от склада, далее — <b>20 ₽ за 1 км</b> (начисляется автоматически при точке на карте свыше 150 км).</div>
 
         <div class="works-filter-bar">
           <button class="tab-btn active" type="button" onclick="filterWorks('all', this)">Все</button>
           <button class="tab-btn" type="button" onclick="filterWorks('kesson', this)">Кессоны</button>
+          <button class="tab-btn" type="button" onclick="filterWorks('septic', this)">Септики</button>
           <button class="tab-btn" type="button" onclick="filterWorks('earth', this)">Земляные</button>
+          <button class="tab-btn" type="button" onclick="filterWorks('drainage', this)">Дренаж</button>
           <button class="tab-btn" type="button" onclick="filterWorks('plumbing', this)">Сантехника</button>
         </div>
 
@@ -2006,48 +2009,57 @@
     let currentTotal = 0;
 
     const ALL_WORKS = [
-      {code: 'work_kesson_std', cat: 'kesson', name: 'Монтаж кессона (обвязка, ПНР, выход под кабель и магистраль)', price: 23000.0, unit: 'усл.'},
+      {code: 'work_kesson_std', cat: 'kesson', name: 'Монтаж кессона (обвязка, ПНР, выход под кабель и магистраль)', price: 24000.0, unit: 'усл.'},
       {code: 'work_kesson_weld', cat: 'kesson', name: 'Монтаж кессона со сваркой (обвязка, ПНР, кабель, магистраль)', price: 26000.0, unit: 'усл.'},
       {code: 'work_kesson_extra_outlet', cat: 'kesson', name: 'Дополнительный выход из кессона', price: 1500.0, unit: 'шт.'},
-      {code: 'work_kesson_demount_mount', cat: 'kesson', name: 'Демонтаж и повторный монтаж кессона', price: 55000.0, unit: 'компл.'},
-      {code: 'work_adapter_turnkey', cat: 'kesson', name: 'Монтаж скважинного адаптера «под ключ»', price: 17000.0, unit: 'усл.'},
-      {code: 'work_well_turnkey', cat: 'kesson', name: 'Монтаж колодца «под ключ»', price: 17000.0, unit: 'усл.'},
-      {code: 'work_summer_tap', cat: 'kesson', name: 'Монтаж узла летнего полива', price: 12000.0, unit: 'усл.'},
+      {code: 'work_kesson_demount_mount', cat: 'kesson', name: 'Демонтаж и повторный монтаж кессона', price: 60000.0, unit: 'компл.'},
+      {code: 'work_adapter_turnkey', cat: 'kesson', name: 'Монтаж скважинного адаптера «под ключ»', price: 18000.0, unit: 'усл.'},
+      {code: 'work_well_turnkey', cat: 'kesson', name: 'Монтаж колодца «под ключ»', price: 18000.0, unit: 'усл.'},
+      {code: 'work_summer_tap', cat: 'kesson', name: 'Монтаж узла летнего полива', price: 13800.0, unit: 'усл.'},
       {code: 'work_pump_change_50', cat: 'kesson', name: 'Замена скважинного насоса до 50 м (труба 32 мм)', price: 35000.0, unit: 'усл.'},
-      {code: 'work_pump_change_100', cat: 'kesson', name: 'Замена скважинного насоса от 50 до 100 м (труба 32 мм)', price: 45000.0, unit: 'усл.'},
+      {code: 'work_pump_change_100', cat: 'kesson', name: 'Замена скважинного насоса от 50 до 100 м (труба 32 мм)', price: 50000.0, unit: 'усл.'},
       {code: 'work_pump_demount', cat: 'kesson', name: 'Демонтаж скважинного насоса (отдельно)', price: 12000.0, unit: 'усл.'},
       {code: 'work_self_overflow_3', cat: 'kesson', name: 'Монтаж самоизливной скважины с кессоном (до 3 м³/ч)', price: 45000.0, unit: 'усл.'},
       {code: 'work_self_overflow_10', cat: 'kesson', name: 'Монтаж самоизливной скважины с кессоном (от 3 до 10 м³/ч)', price: 75000.0, unit: 'усл.'},
       {code: 'work_self_overflow_30', cat: 'kesson', name: 'Монтаж самоизливной скважины с кессоном (от 10 до 30 м³/ч)', price: 100000.0, unit: 'усл.'},
-      {code: 'work_dig_trench_50', cat: 'earth', name: 'Земляные работы (траншея глубиной до 50 см)', price: 650.0, unit: 'м.п.'},
-      {code: 'work_dig_trench_100', cat: 'earth', name: 'Земляные работы (траншея глубиной до 100 см)', price: 800.0, unit: 'м.п.'},
-      {code: 'work_dig_trench_150', cat: 'earth', name: 'Земляные работы (траншея глубиной до 150 см)', price: 1100.0, unit: 'м.п.'},
-      {code: 'work_dig_trench_200', cat: 'earth', name: 'Земляные работы (траншея глубиной до 200 см)', price: 1600.0, unit: 'м.п.'},
-      {code: 'work_dig_kesson_type2', cat: 'earth', name: 'Копка котлована под кессон Тип 2 (1.2 м)', price: 9000.0, unit: 'усл.'},
-      {code: 'work_dig_kesson_type3', cat: 'earth', name: 'Копка котлована под кессон Тип 3 (1.2–2.0 м)', price: 12000.0, unit: 'усл.'},
-      {code: 'work_dig_kesson_type4', cat: 'earth', name: 'Копка котлована под кессон Тип 4 (1.5–2.0 м)', price: 15000.0, unit: 'усл.'},
-      {code: 'work_undermine_2m', cat: 'earth', name: 'Подкоп под фундаментом / препятствием (до 2 м)', price: 3000.0, unit: 'усл.'},
+      {code: 'work_septic_mount', cat: 'septic', name: 'Монтаж септика от 3 до 6 (стандарт)', price: 16000.0, unit: 'усл.'},
+      {code: 'work_pipe_110_lay', cat: 'septic', name: 'Укладка трубы 110 в траншею', price: 200.0, unit: 'м.п.'},
+      {code: 'work_dig_septic', cat: 'septic', name: 'Копка котлована под септик (стандарт 1.2х2 м)', price: 10000.0, unit: 'усл.'},
+      {code: 'work_dig_trench_50', cat: 'earth', name: 'Земляные работы (траншея глубиной до 50 см)', price: 550.0, unit: 'м.п.'},
+      {code: 'work_dig_trench_100', cat: 'earth', name: 'Земляные работы (траншея глубиной до 100 см)', price: 900.0, unit: 'м.п.'},
+      {code: 'work_dig_trench_150', cat: 'earth', name: 'Земляные работы (траншея глубиной до 150 см)', price: 1500.0, unit: 'м.п.'},
+      {code: 'work_dig_trench_200', cat: 'earth', name: 'Земляные работы (траншея глубиной до 200 см)', price: 2000.0, unit: 'м.п.'},
+      {code: 'work_dig_kesson_type2', cat: 'earth', name: 'Копка котлована под кессон Тип 2 (1.2 м)', price: 12000.0, unit: 'усл.'},
+      {code: 'work_dig_kesson_type3', cat: 'earth', name: 'Копка котлована под кессон Тип 3 (1.2–2.0 м)', price: 15000.0, unit: 'усл.'},
+      {code: 'work_dig_kesson_type4', cat: 'earth', name: 'Копка котлована под кессон Тип 4 (1.5–2.0 м)', price: 18000.0, unit: 'усл.'},
+      {code: 'work_undermine_2m', cat: 'earth', name: 'Подкоп под фундаментом / препятствием (до 2 м)', price: 2500.0, unit: 'усл.'},
       {code: 'work_undermine_5m', cat: 'earth', name: 'Подкоп под фундаментом / препятствием (от 2 до 5 м)', price: 5000.0, unit: 'усл.'},
       {code: 'work_trench_under_stilts', cat: 'earth', name: 'Копка траншеи под домом на сваях (глубина до 1 м)', price: 2000.0, unit: 'м.п.'},
-      {code: 'work_min_digger_shift', cat: 'earth', name: 'Минимальный выезд землекопа', price: 5000.0, unit: 'выход'},
+      {code: 'work_min_digger_shift', cat: 'earth', name: 'Минимальный выезд землекопа', price: 7000.0, unit: 'выход'},
       {code: 'work_formwork_mount', cat: 'earth', name: 'Монтаж опалубки в траншее / котловане', price: 10000.0, unit: 'усл.'},
       {code: 'work_jackhammer_rent', cat: 'earth', name: 'Аренда отбойного молотка (за 1 день)', price: 2000.0, unit: 'день'},
       {code: 'work_soil_move_20m', cat: 'earth', name: 'Перенос грунта по участку (до 20 м)', price: 2500.0, unit: 'м³'},
-      {code: 'work_sand_move_20m', cat: 'earth', name: 'Перевозка песка по участку (до 20 м)', price: 1500.0, unit: 'м³'},
-      {code: 'work_sand_move_50m', cat: 'earth', name: 'Перевозка песка по участку (от 20 до 50 м)', price: 2500.0, unit: 'м³'},
+      {code: 'work_sand_move_20m', cat: 'earth', name: 'Перевозка песка по участку (до 20 м)', price: 2000.0, unit: 'м³'},
+      {code: 'work_sand_move_50m', cat: 'earth', name: 'Перевозка песка по участку (от 20 до 50 м)', price: 3000.0, unit: 'м³'},
       {code: 'work_equip_carry_40m', cat: 'earth', name: 'Перенос оборудования по участку (от 20 до 40 м)', price: 2500.0, unit: 'усл.'},
+      {code: 'work_storm_lay_50', cat: 'drainage', name: 'Монтаж ливнёвки (глубина до 50 см)', price: 750.0, unit: 'м.п.'},
+      {code: 'work_drain_softrock_1m', cat: 'drainage', name: 'Монтаж дренажа «Софтрок» (глубина до 1 м)', price: 900.0, unit: 'м.п.'},
+      {code: 'work_drain_storm_combo_1m', cat: 'drainage', name: 'Монтаж дренажа и ливнёвки в одной траншее (глубина до 1 м)', price: 1200.0, unit: 'м.п.'},
+      {code: 'work_drain_classic_1m', cat: 'drainage', name: 'Монтаж классического дренажа в щебне (глубина до 1 м)', price: 850.0, unit: 'м.п.'},
+      {code: 'work_drain_sand_rubble_move', cat: 'drainage', name: 'Перенос песка и щебня под дренаж (до 30 м)', price: 1000.0, unit: 'м³'},
       {code: 'work_boiler_mount', cat: 'plumbing', name: 'Монтаж водонагревателя (бойлера)', price: 3000.0, unit: 'шт.'},
       {code: 'work_boiler_bypass', cat: 'plumbing', name: 'Сборка байпаса водонагревателя', price: 1500.0, unit: 'шт.'},
-      {code: 'work_water_point', cat: 'plumbing', name: 'Монтаж точки водоснабжения (ХВС / ГВС)', price: 750.0, unit: 'точка'},
+      {code: 'work_water_point', cat: 'plumbing', name: 'Монтаж точки водоснабжения (ХВС / ГВС)', price: 700.0, unit: 'точка'},
       {code: 'work_pipe_water_lay', cat: 'plumbing', name: 'Укладка трубы водопровода внутри дома', price: 200.0, unit: 'м.п.'},
-      {code: 'work_sewer_point_110', cat: 'plumbing', name: 'Монтаж точки канализации D=110 мм', price: 1500.0, unit: 'точка'},
-      {code: 'work_sewer_point_50', cat: 'plumbing', name: 'Монтаж точки канализации D=50 мм', price: 1000.0, unit: 'точка'},
+      {code: 'work_sewer_point_110', cat: 'plumbing', name: 'Монтаж точки канализации D=110 мм', price: 500.0, unit: 'точка'},
+      {code: 'work_sewer_point_50', cat: 'plumbing', name: 'Монтаж точки канализации D=50 мм', price: 500.0, unit: 'точка'},
       {code: 'work_toilet_mount', cat: 'plumbing', name: 'Установка и подключение унитаза', price: 1500.0, unit: 'шт.'},
       {code: 'work_sink_mount', cat: 'plumbing', name: 'Установка и подключение раковины / мойки', price: 1500.0, unit: 'шт.'},
-      {code: 'work_shower_cabin', cat: 'plumbing', name: 'Сборка душевой кабины (стандарт)', price: 7000.0, unit: 'шт.'},
-      {code: 'work_wall_hole_50', cat: 'plumbing', name: 'Отверстие в стене диаметром до 50 мм', price: 2500.0, unit: 'шт.'},
-      {code: 'work_wall_hole_110', cat: 'plumbing', name: 'Отверстие в стене диаметром 50–110 мм', price: 4000.0, unit: 'шт.'},
-      {code: 'work_diamond_drilling', cat: 'plumbing', name: 'Алмазное бурение технологических отверстий', price: 15000.0, unit: 'усл.'}
+      {code: 'work_shower_cabin', cat: 'plumbing', name: 'Сборка душевой кабины (стандарт)', price: 6000.0, unit: 'шт.'},
+      {code: 'work_wall_hole_50', cat: 'plumbing', name: 'Отверстие в стене диаметром до 50 мм', price: 1000.0, unit: 'шт.'},
+      {code: 'work_wall_hole_110', cat: 'plumbing', name: 'Отверстие в стене диаметром 50–110 мм', price: 1500.0, unit: 'шт.'},
+      {code: 'work_diamond_drilling', cat: 'plumbing', name: 'Алмазное бурение технологических отверстий', price: 15000.0, unit: 'усл.'},
+      {code: 'work_diagnostic_visit', cat: 'plumbing', name: 'Выезд специалиста, осмотр и диагностика', price: 10000.0, unit: 'выезд'}
     ];
 
     let isUserEdited = false;
@@ -2178,8 +2190,10 @@
       }
       const goodsSum = currentTotal || 0;
       const worksSum = getWorksSubtotal();
+      const worksOver150Km = (typeof getActiveWorksOver150Km === 'function') ? getActiveWorksOver150Km() : 0;
+      const worksOver150Rub = (typeof getActiveWorksOver150Surcharge === 'function') ? getActiveWorksOver150Surcharge() : 0;
       const delPrice = getActiveDeliveryPrice();
-      const grand = goodsSum + worksSum + delPrice;
+      const grand = goodsSum + worksSum + worksOver150Rub + delPrice;
       if (combinedCard) combinedCard.style.display = 'block';
       const gEl = document.getElementById('combinedGrandTotal');
       if (gEl) {
@@ -2188,6 +2202,9 @@
       const bEl = document.getElementById('combinedBreakdown');
       if (bEl) {
         let br = `Оборудование: ${goodsSum.toLocaleString('ru-RU', {minimumFractionDigits: 2})} ₽ · Работы: ${worksSum.toLocaleString('ru-RU', {minimumFractionDigits: 2})} ₽`;
+        if (worksOver150Rub > 0) {
+          br += ` · Монтаж >150 км (+${worksOver150Km} км × 20 ₽): ${worksOver150Rub.toLocaleString('ru-RU')} ₽`;
+        }
         if (delPrice > 0 && deliveryQuote) {
           br += ` · Доставка/выезд (${deliveryQuote.distance_km_billed} км): ${delPrice.toLocaleString('ru-RU')} ₽`;
         }
@@ -3373,7 +3390,8 @@
           return;
         }
         const activeDelPrice = chargeDelivery ? getActiveDeliveryPrice() : 0;
-        const finalTotalAmount = totalAmount + activeDelPrice;
+        const activeWorksOver150 = (wantWorks && worksOk && typeof getActiveWorksOver150Surcharge === 'function') ? getActiveWorksOver150Surcharge() : 0;
+        const finalTotalAmount = totalAmount + activeWorksOver150 + activeDelPrice;
         const cleanAddrText = document.getElementById('deliveryAddress').value.trim();
 
         const payload = {
@@ -4056,6 +4074,33 @@
       return window.FORCED_OWNER_ID || getCurrentTelegramUserId();
     }
 
+
+    async function openDesktopInBrowser(ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+      let targetUrl = window.location.origin + '/desk';
+      try {
+        const res = await fetch('/api/desk/browser_handoff', {
+          method: 'POST',
+          headers: _getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({})
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.url) targetUrl = data.url;
+        }
+      } catch (e) {}
+      if (tg && typeof tg.openLink === 'function') {
+        try {
+          tg.openLink(targetUrl, { try_instant_view: false });
+          return false;
+        } catch (e) {}
+      }
+      const w = window.open(targetUrl, '_blank', 'noopener');
+      if (!w) window.location.href = targetUrl;
+      return false;
+    }
+
     function toggleOwnerAdminPanel(evt) {
       if (evt) {
         evt.preventDefault();
@@ -4245,6 +4290,7 @@
         </div>
         <div style="background:var(--surface); padding:10px 12px; border-radius:12px; margin-bottom:10px; font-size:0.8rem; line-height:1.5; border:1px solid var(--border);">
           <div><b>Адрес:</b> ${c.address || '—'}</div>
+          ${c.geopoint ? `<div><b>Геоточка:</b> <code class="tabular">${c.geopoint}</code>${c.delivery_distance_km ? ` (${Math.round(Number(c.delivery_distance_km))} км)` : ''}${c.yandex_navi_url ? ` · <a href="${c.yandex_navi_url}" target="_blank" style="color:var(--accent);">Навигатор ↗</a>` : ''}${c.yandex_maps_url ? ` · <a href="${c.yandex_maps_url}" target="_blank" style="color:var(--accent);">Карта ↗</a>` : ''}</div>` : ''}
           <div><b>Клиент:</b> ${c.client_name || '—'} · <b>Тел.:</b> ${c.client_phone || '—'}</div>
           <div><b>B2B-партнёр:</b> ${c.partner_name || '—'} · <b>Тел.:</b> ${c.partner_phone || '—'}</div>
           <div><b>Дата монтажа:</b> ${c.mounting_date || '—'}</div>
@@ -4510,7 +4556,7 @@
       if (Array.isArray(cfg.services_catalog) && cfg.services_catalog.length > 0) {
         ALL_WORKS.length = 0;
         cfg.services_catalog.forEach(w => ALL_WORKS.push(w));
-        if (currentOrderMode === 'works') renderWorksList();
+        if (currentOrderMode === 'works' || currentOrderMode === 'combined') renderWorksList();
       }
 
       calcWell(true);
@@ -5053,10 +5099,25 @@
       return logSel && logSel.value === 'delivery';
     }
 
+    const WORKS_FREE_DISTANCE_KM = 150;
+    const WORKS_EXTRA_KM_RUB = 20;
+
     function getActiveDeliveryPrice() {
       if (!isDeliveryFeeActive() || !deliveryQuote) return 0;
       const p = parseFloat(deliveryQuote.delivery_price || 0);
       return Number.isFinite(p) && p > 0 ? p : 0;
+    }
+
+    function getActiveWorksOver150Km() {
+      const wantsWorks = (currentOrderMode === 'works' || currentOrderMode === 'combined') && hasSelectedWorks();
+      if (!wantsWorks || !deliveryQuote) return 0;
+      const kmBilled = parseInt(deliveryQuote.distance_km_billed || deliveryQuote.distance_km_raw || 0, 10);
+      return kmBilled > WORKS_FREE_DISTANCE_KM ? (kmBilled - WORKS_FREE_DISTANCE_KM) : 0;
+    }
+
+    function getActiveWorksOver150Surcharge() {
+      const exKm = getActiveWorksOver150Km();
+      return exKm > 0 ? exKm * WORKS_EXTRA_KM_RUB : 0;
     }
 
     function refreshAllTotalsWithDelivery() {
@@ -5075,16 +5136,25 @@
         }
       }
       const worksDel = (currentOrderMode === 'works') ? getActiveDeliveryPrice() : 0;
+      const worksOver150Km = getActiveWorksOver150Km();
+      const worksOver150Rub = getActiveWorksOver150Surcharge();
       const wSum = getWorksSubtotal();
       const wTot = document.getElementById('worksTotalSum');
       if (wTot) {
-        wTot.innerText = (wSum + worksDel).toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
+        wTot.innerText = (wSum + worksOver150Rub + worksDel).toLocaleString('ru-RU', {minimumFractionDigits: 2}) + ' ₽';
       }
       const wNote = document.getElementById('worksDeliveryNote');
       if (wNote) {
+        const parts = [];
+        if (worksOver150Rub > 0 && deliveryQuote) {
+          parts.push(`Наценка за монтаж свыше 150 км (+${worksOver150Km} км × 20 ₽): +${worksOver150Rub.toLocaleString('ru-RU')} ₽`);
+        }
         if (worksDel > 0 && deliveryQuote) {
+          parts.push(`Выезд / доставка по дорогам (${deliveryQuote.distance_km_billed} км): +${worksDel.toLocaleString('ru-RU')} ₽`);
+        }
+        if (parts.length) {
           wNote.style.display = 'block';
-          wNote.innerText = `Включая выезд бригады по дорогам (${deliveryQuote.distance_km_billed} км): +${worksDel.toLocaleString('ru-RU')} ₽`;
+          wNote.innerText = parts.join(' · ');
         } else {
           wNote.style.display = 'none';
         }
@@ -5265,6 +5335,7 @@
         <div>🛣 <b>По дорогам от склада:</b> ${kmRaw} км (к расчёту: <b>${kmBilled} км</b>)${estTag}</div>
         <div>🧮 <b>Расчёт:</b> ${baseRub.toLocaleString('ru-RU')} ₽ (подача) + ${kmBilled} км × ${perKm} ₽</div>
         <div class="delivery-quote-price">🚛 Доставка / выезд: ${totalRub.toLocaleString('ru-RU')} ₽</div>
+        ${kmBilled > WORKS_FREE_DISTANCE_KM ? `<div style="font-size:0.78rem; color:#FBBF24; font-weight:600; margin-top:4px;">🛠 Монтаж свыше 150 км: +${kmBilled - WORKS_FREE_DISTANCE_KM} км × ${WORKS_EXTRA_KM_RUB} ₽ = +${((kmBilled - WORKS_FREE_DISTANCE_KM) * WORKS_EXTRA_KM_RUB).toLocaleString('ru-RU')} ₽ (добавляется при выборе монтажных работ)</div>` : ''}
         <div style="font-size:0.73rem; color:#94a3b8; margin-top:4px;">
           📌 Точка: <code>${latTxt}, ${lonTxt}</code> ${navLink}
         </div>
@@ -5457,16 +5528,17 @@
       if (!totalEl || !metaEl) return;
 
       const delPrice = (typeof getActiveDeliveryPrice === 'function') ? getActiveDeliveryPrice() : 0;
+      const over150Rub = (typeof getActiveWorksOver150Surcharge === 'function') ? getActiveWorksOver150Surcharge() : 0;
       const goodsCount = (currentItems || []).filter(it => (it.qty || 0) > 0).length;
       const worksCount = (ALL_WORKS || []).filter(w => (selectedWorks[w.code] || 0) > 0).length;
 
       let total = 0;
       let meta = '';
       if (currentOrderMode === 'works') {
-        total = (typeof getWorksSubtotal === 'function' ? getWorksSubtotal() : 0) + delPrice;
+        total = (typeof getWorksSubtotal === 'function' ? getWorksSubtotal() : 0) + over150Rub + delPrice;
         meta = worksCount ? `${worksCount} раб.` : 'Выберите работы';
       } else if (currentOrderMode === 'combined') {
-        total = (currentTotal || 0) + (typeof getWorksSubtotal === 'function' ? getWorksSubtotal() : 0) + delPrice;
+        total = (currentTotal || 0) + (typeof getWorksSubtotal === 'function' ? getWorksSubtotal() : 0) + over150Rub + delPrice;
         meta = `${goodsCount} мат. · ${worksCount} раб.`;
       } else {
         total = (currentTotal || 0) + delPrice;

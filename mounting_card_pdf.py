@@ -153,10 +153,24 @@ def build_mounting_card_pdf_bytes(card: dict, *, role: str = "admin") -> bytes:
     story.append(Spacer(1, 4 * mm))
 
     # 2. Header Info + Financial Summary (side by side)
+    geo_txt = str(card.get("geopoint") or "").strip()
+    geo_maps = str(card.get("yandex_maps_url") or card.get("yandex_navi_url") or "").strip()
+    km_raw = card.get("delivery_distance_km")
+    km_str = f"{int(round(float(km_raw)))} км" if km_raw else "—"
+    if geo_txt and geo_maps:
+        geo_markup = (
+            f"<b>{escape(geo_txt)}</b> "
+            + f'<link href="{escape(geo_maps)}" color="#1D4ED8"><u>[Карта]</u></link>'
+        )
+        geo_para = Paragraph(geo_markup, st_cell)
+    else:
+        geo_para = _p(geo_txt or "—", st_cell)
+
     left_info = [
         [_p("Номер заказа", st_lbl), _p(order_no, st_cell_b)],
         [_p("Дата монтажа", st_lbl), _p(card.get("mounting_date") or "—", st_cell)],
         [_p("Адрес объекта", st_lbl), _p(card.get("address") or "—", st_cell)],
+        [_p("Геоточка", st_lbl), geo_para],
         [_p("Клиент", st_lbl), _p(card.get("client_name") or "—", st_cell_b)],
         [_p("Телефон клиента", st_lbl), _p(card.get("client_phone") or "—", st_cell_b)],
         [_p("B2B-партнёр", st_lbl), _p(card.get("partner_name") or "—", st_cell)],
@@ -170,6 +184,7 @@ def build_mounting_card_pdf_bytes(card: dict, *, role: str = "admin") -> bytes:
             [_p("Предоплата", st_lbl), _p(_fmt_rub(prepay), st_cell_rb)],
             [_p("Забрать бригадиру", st_lbl), _p(collect_str, st_cell_rb)],
             [_p("Отдать в офис", st_lbl), _p(office_str, st_cell_rb)],
+            [_p("Расстояние", st_lbl), _p(km_str, st_cell_rb)],
             [_p("Комментарий", st_lbl), _p("Оплата без нал — уточнить у администратора" if is_cashless else "Передать наличные в офис", st_cell)],
             [_p("", st_lbl), _p("", st_cell)],
             [_p("", st_lbl), _p("", st_cell)],
@@ -184,6 +199,7 @@ def build_mounting_card_pdf_bytes(card: dict, *, role: str = "admin") -> bytes:
             [_p("Забрать бригадиру", st_lbl), _p(collect_str, st_cell_rb)],
             [_p("ЗП Бригадира", st_lbl), _p(sal_str, st_cell_r)],
             [_p("Отдать в офис", st_lbl), _p(office_str, st_cell_rb)],
+            [_p("Расстояние", st_lbl), _p(km_str, st_cell_r)],
         ]
 
     combined_header_rows = []
@@ -193,9 +209,9 @@ def build_mounting_card_pdf_bytes(card: dict, *, role: str = "admin") -> bytes:
     hdr_tbl = Table(combined_header_rows, colWidths=[31 * mm, 76 * mm, 3 * mm, 38 * mm, 38 * mm])
     hdr_style = [
         ("GRID", (0, 0), (1, -1), 0.5, c_border),
-        ("GRID", (3, 0), (4, 5 if is_foreman else 7), 0.5, c_border),
+        ("GRID", (3, 0), (4, 6 if is_foreman else 8), 0.5, c_border),
         ("BACKGROUND", (0, 0), (0, -1), c_light),
-        ("BACKGROUND", (3, 0), (3, 5 if is_foreman else 7), c_light),
+        ("BACKGROUND", (3, 0), (3, 6 if is_foreman else 8), c_light),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 3.5),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),

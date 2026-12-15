@@ -187,7 +187,7 @@ def generate_commercial_proposal_pdf(payload: dict) -> bytes:
     story.append(t_spec)
     story.append(Spacer(1, 5 * mm))
 
-    note_txt = str(payload.get("notes") or "В стоимость включена полная комплектация согласно спецификации. Гарантия на оборудование и монтажные работы предоставляется по акту сдачи-приёмки.").strip()
+    note_txt = str(payload.get("notes") or "В стоимость включена полная комплектация согласно спецификации. Указанные цены на монтажные работы входят в 150 км от склада, далее — 20 ₽ за 1 км. Гарантия на оборудование и монтажные работы предоставляется по акту сдачи-приёмки.").strip()
     story.append(Paragraph(f"<i>Примечание: {note_txt}</i>", style_sub))
 
     doc.build(story)

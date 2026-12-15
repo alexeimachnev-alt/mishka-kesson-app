@@ -80,3 +80,15 @@ def atomic_write_json(path: str, data) -> bool:
             except Exception:
                 pass
             return False
+
+
+def get_public_base_url(request_url_root: str = "", default: str = "https://mishka-kesson-app.onrender.com") -> str:
+    """Возвращает публичный базовый URL сервиса (приоритет: PUBLIC_BASE_URL -> TIMEWEB_PUBLIC_URL -> RENDER_EXTERNAL_URL -> request_url_root)."""
+    for env_name in ("PUBLIC_BASE_URL", "TIMEWEB_PUBLIC_URL", "RENDER_EXTERNAL_URL"):
+        val = (os.getenv(env_name) or "").strip().rstrip("/")
+        if val:
+            return val
+    req = str(request_url_root or "").strip().rstrip("/")
+    if req:
+        return req
+    return str(default or "").strip().rstrip("/")

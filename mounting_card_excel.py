@@ -68,10 +68,21 @@ def _build_admin_sheet(wb: openpyxl.Workbook, card: dict, st: dict) -> dict:
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center", indent=1)
     ws.row_dimensions[1].height = 28
 
+    geo_val = str(card.get("geopoint") or "").strip()
+    km_val = card.get("delivery_distance_km")
+    geo_display = geo_val
+    if geo_display and km_val:
+        try:
+            geo_display = f"{geo_display} ({int(round(float(km_val)))} км)"
+        except (TypeError, ValueError):
+            pass
+    geo_url = str(card.get("yandex_maps_url") or card.get("yandex_navi_url") or "").strip()
+
     left_rows = [
         ("Номер заказа", card.get("order_number", "")),
         ("Дата монтажа", card.get("mounting_date", "")),
         ("Адрес объекта", card.get("address", "")),
+        ("Геоточка (координаты)", geo_display or "—"),
         ("Клиент (заказчик)", card.get("client_name", "")),
         ("Телефон клиента", card.get("client_phone", "")),
         ("B2B-партнёр (заказчик)", card.get("partner_name", "")),
@@ -86,13 +97,17 @@ def _build_admin_sheet(wb: openpyxl.Workbook, card: dict, st: dict) -> dict:
         c_lbl.font = st["f_lbl"]
         c_lbl.fill = st["label_fill"]
         c_lbl.alignment = Alignment(horizontal="left", vertical="center", indent=1)
-        c_val.font = st["f_bold"] if idx in (3, 6, 8) else st["f_val"]
+        if idx == 6 and geo_val and geo_url:
+            c_val.hyperlink = geo_url
+            c_val.font = Font(name="Calibri", size=10, bold=True, color="1D4ED8", underline="single")
+        else:
+            c_val.font = st["f_bold"] if idx in (3, 7, 9) else st["f_val"]
         c_val.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
         _apply_row_border(ws, idx, 1, 4, st["thin"])
         ws.row_dimensions[idx].height = 30 if idx == 5 else 21
 
-    # Section 1: Materials (row 12)
-    mat_start_header = 12
+    # Section 1: Materials (row 13; row 12 — подсказка по оплате)
+    mat_start_header = 13
     ws.merge_cells(f"A{mat_start_header}:G{mat_start_header}")
     ws[f"A{mat_start_header}"] = "1. МАТЕРИАЛЫ И ОБОРУДОВАНИЕ"
     ws[f"A{mat_start_header}"].font = st["f_sec"]
@@ -270,10 +285,11 @@ def _build_admin_sheet(wb: openpyxl.Workbook, card: dict, st: dict) -> dict:
         _apply_row_border(ws, r_i, 5, 7, st["thin"])
     ws.row_dimensions[11].height = 20
 
-    ws.merge_cells("A11:D11")
-    ws["A11"] = "Подсказка: выберите в G3 «Безнал» — в полях «Забрать бригадиру» и «Отдать в офис» автоматически появится «Оплата без нал»."
-    ws["A11"].font = st["f_hint"]
-    ws["A11"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.merge_cells("A12:G12")
+    ws["A12"] = "Подсказка: выберите в G3 «Безнал» — в полях «Забрать бригадиру» и «Отдать в офис» автоматически появится «Оплата без нал». Геоточка кликабельна."
+    ws["A12"].font = st["f_hint"]
+    ws["A12"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[12].height = 18
 
     dv = DataValidation(type="list", formula1='"Наличные,Безнал,Перевод"', allow_blank=False)
     ws.add_data_validation(dv)
@@ -364,14 +380,20 @@ def _build_foreman_sheet(wb: openpyxl.Workbook, card: dict, st: dict, *, standal
         office_display = f"={admin_sh}!G10"
         pay_note_display = '=IF(E3="Безнал","Оплата без нал — уточнить у администратора","Зафиксировать получение наличных")'
 
+    geo_val = str(card.get("geopoint") or "").strip()
+    geo_url = str(card.get("yandex_maps_url") or card.get("yandex_navi_url") or "").strip()
+    km_val = card.get("delivery_distance_km")
+    km_display = f"{int(round(float(km_val)))} км от склада" if km_val else "—"
+
     header_pairs = [
         ("Номер заказа", card.get("order_number", ""), "Способ оплаты", pay_display, "@"),
         ("Дата монтажа", card.get("mounting_date", ""), "Общая стоимость заказа", total_display, "#,##0.00"),
         ("Адрес объекта", card.get("address", ""), "Получено ранее (предоплата)", prepay_display, "#,##0.00"),
-        ("Клиент (заказчик)", card.get("client_name", ""), "Забрать бригадиру", collect_display, "#,##0.00"),
-        ("Телефон клиента", card.get("client_phone", ""), "Отдать в офис", office_display, "#,##0.00"),
-        ("B2B-партнёр (заказчик)", card.get("partner_name", ""), "Примечание по оплате", pay_note_display, "@"),
-        ("Телефон B2B-партнёра", card.get("partner_phone", ""), "Бригадир / комментарий", card.get("foreman_note", ""), "@"),
+        ("Геоточка (координаты)", geo_val or "—", "Забрать бригадиру", collect_display, "#,##0.00"),
+        ("Клиент (заказчик)", card.get("client_name", ""), "Отдать в офис", office_display, "#,##0.00"),
+        ("Телефон клиента", card.get("client_phone", ""), "Примечание по оплате", pay_note_display, "@"),
+        ("B2B-партнёр (заказчик)", card.get("partner_name", ""), "Бригадир / комментарий", card.get("foreman_note", ""), "@"),
+        ("Телефон B2B-партнёра", card.get("partner_phone", ""), "Расстояние до объекта", km_display, "@"),
     ]
     for offset, (l1, v1, l2, v2, fmt2) in enumerate(header_pairs):
         r = 3 + offset
@@ -383,7 +405,11 @@ def _build_foreman_sheet(wb: openpyxl.Workbook, card: dict, st: dict, *, standal
         c_l1.font = st["f_lbl"]
         c_l1.fill = st["label_fill"]
         c_l1.alignment = Alignment(horizontal="left", vertical="center", indent=1)
-        c_v1.font = st["f_bold"] if offset in (0, 3, 5) else st["f_val"]
+        if offset == 3 and geo_val and geo_url:
+            c_v1.hyperlink = geo_url
+            c_v1.font = Font(name="Calibri", size=10, bold=True, color="1D4ED8", underline="single")
+        else:
+            c_v1.font = st["f_bold"] if offset in (0, 4, 6) else st["f_val"]
         c_v1.alignment = Alignment(horizontal="left", vertical="center", wrap_text=True)
         c_l2.font = st["f_lbl"]
         c_l2.fill = st["label_fill"]
@@ -396,7 +422,7 @@ def _build_foreman_sheet(wb: openpyxl.Workbook, card: dict, st: dict, *, standal
         ws.row_dimensions[r].height = 30 if offset == 2 else 22
 
     # Section 1: Materials (NO PRICES)
-    r_m = 11
+    r_m = 12
     ws.merge_cells(f"A{r_m}:E{r_m}")
     ws[f"A{r_m}"] = "1. МАТЕРИАЛЫ И ОБОРУДОВАНИЕ (КОМПЛЕКТАЦИЯ)"
     ws[f"A{r_m}"].font = st["f_sec"]
@@ -521,10 +547,56 @@ def card_dict_from_order(order_id: str, order: dict) -> dict:
     else:
         pay_label = "Наличные"
 
+    lat_raw = order.get("delivery_lat") if order.get("delivery_lat") is not None else raw.get("delivery_lat")
+    lon_raw = order.get("delivery_lon") if order.get("delivery_lon") is not None else raw.get("delivery_lon")
+    lat_f = lon_f = None
+    try:
+        if lat_raw is not None and lon_raw is not None and str(lat_raw).strip() != "" and str(lon_raw).strip() != "":
+            lat_f = float(lat_raw)
+            lon_f = float(lon_raw)
+    except (TypeError, ValueError):
+        lat_f = lon_f = None
+
+    addr_str = str(order.get("delivery_address") or order.get("delivery_info") or "")
+    if lat_f is None or lon_f is None:
+        try:
+            from delivery_module import parse_coordinates
+            parsed_pt = parse_coordinates(addr_str)
+            if parsed_pt:
+                lat_f, lon_f = parsed_pt
+        except Exception:
+            pass
+
+    geopoint_str = f"{lat_f:.6f}, {lon_f:.6f}" if (lat_f is not None and lon_f is not None) else ""
+    nav_url = str(order.get("yandex_navi_url") or raw.get("yandex_navi_url") or "").strip()
+    maps_url = str(order.get("yandex_maps_url") or raw.get("yandex_maps_url") or "").strip()
+    if lat_f is not None and lon_f is not None:
+        try:
+            from delivery_module import yandex_navi_url, yandex_maps_url
+            if not nav_url:
+                nav_url = yandex_navi_url(lat_f, lon_f)
+            if not maps_url:
+                maps_url = yandex_maps_url(lat_f, lon_f)
+        except Exception:
+            if not nav_url:
+                nav_url = f"https://yandex.ru/navi?whatshere%5Bpoint%5D={lon_f},{lat_f}&whatshere%5Bzoom%5D=16"
+            if not maps_url:
+                maps_url = f"https://yandex.ru/maps/?pt={lon_f:.6f},{lat_f:.6f}&z=16&l=map"
+
+    dist_km = order.get("delivery_distance_km")
+    if dist_km is None:
+        dist_km = raw.get("delivery_distance_km_billed") or raw.get("delivery_distance_km")
+
     return {
         "order_number": str(order_id),
         "mounting_date": str(raw.get("delivery_time") or order.get("created_at") or ""),
-        "address": str(order.get("delivery_address") or order.get("delivery_info") or ""),
+        "address": addr_str,
+        "geopoint": geopoint_str,
+        "delivery_lat": lat_f,
+        "delivery_lon": lon_f,
+        "yandex_navi_url": nav_url,
+        "yandex_maps_url": maps_url,
+        "delivery_distance_km": dist_km,
         "client_name": str(raw.get("end_client_name") or order.get("client_name") or ""),
         "client_phone": str(order.get("customer_phone") or raw.get("customer_phone") or order.get("phone") or ""),
         "partner_name": str(raw.get("company") or order.get("client_name") or ""),

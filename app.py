@@ -5,6 +5,8 @@ import time
 import threading
 import requests
 from flask import Flask, request
+from werkzeug.middleware.proxy_fix import ProxyFix
+from storage_utils import get_public_base_url
 
 from db_layer import init_db_and_migrate
 from admin_config import load_config_on_startup
@@ -19,6 +21,7 @@ if TELEGRAM_ACTIVE:
     import bot_handlers  # noqa: F401
 
 app = Flask(__name__, template_folder="templates", static_folder="static", static_url_path="/static")
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1, x_port=1)
 app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 86400
 register_all_blueprints(app)
 
@@ -52,7 +55,7 @@ if TELEGRAM_ACTIVE and BOT_TOKEN:
 def setup_bot_mode():
     if not TELEGRAM_ACTIVE:
         return
-    render_url = os.getenv("RENDER_EXTERNAL_URL", "").rstrip("/")
+    render_url = get_public_base_url(default="")
     use_webhook = os.getenv("USE_WEBHOOK", "true").lower() == "true"
     if render_url and use_webhook:
         try:
@@ -79,7 +82,7 @@ def setup_bot_mode():
 
 def keep_alive_ping():
     time.sleep(30)
-    ping_url = f"{os.getenv('RENDER_EXTERNAL_URL', 'https://mishka-kesson-app.onrender.com').rstrip('/')}/health"
+    ping_url = f"{get_public_base_url()}/health"
     while True:
         try:
             requests.get(ping_url, timeout=15)

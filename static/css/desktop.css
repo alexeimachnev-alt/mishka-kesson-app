@@ -647,3 +647,36 @@ a:hover { text-decoration: underline; }
   .content-wrap { padding: 14px; }
   .global-search { display: none; }
 }
+
+.tg-browser-banner {
+  background: var(--primary-soft);
+  border-bottom: 1px solid var(--border);
+  padding: 10px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+@media (max-width: 720px) {
+  .topbar {
+    height: auto;
+    min-height: 56px;
+    padding: 8px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .greeting-title { font-size: 15px; }
+  .topbar-right {
+    width: 100%;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .user-meta, .theme-lbl { display: none; }
+  .user-chip { padding: 3px; }
+}

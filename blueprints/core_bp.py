@@ -6,6 +6,7 @@ from flask import Blueprint, jsonify, render_template, make_response
 from calc_module import ADMIN_CHAT_IDS
 from constants import WAREHOUSE_BASELINE_REVISION
 from db_backup import get_db_health_metrics
+from storage_utils import get_public_base_url
 
 core_bp = Blueprint("core_bp", __name__)
 
@@ -40,6 +41,8 @@ def health_check():
         "ios_api_version": 2,
         "storage_engine": "sqlite_wal",
         "asset_version": ASSET_VERSION,
+        "public_base_url": get_public_base_url(),
+        "desktop_url": "/desk",
         **db_metrics,
     }
     if brevo_configured() and brevo_ok is False:
@@ -171,5 +174,6 @@ def api_v2_mobile_bootstrap():
             "cash_report": "/api/v2/orders/{order_id}/cash_report",
             "media_upload": "/api/v2/media/upload",
             "register_device": "/api/android/register_device",
+            "desktop": "/desk",
         },
     }), 200

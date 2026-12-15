@@ -8,6 +8,7 @@ from telebot import types as tele_types
 from blueprints.shared import bot
 from blueprints.core_bp import ASSET_VERSION
 from constants import WAREHOUSE_BASELINE_REVISION
+from storage_utils import get_public_base_url
 from calc_module import (
     build_order_payload,
     confirm_warehouse_reservation,
@@ -336,6 +337,14 @@ def _format_mounting_card_telegram_html(order_id: str, card: dict) -> str:
         f"📋 <b>МОНТАЖНАЯ КАРТОЧКА ЗАКАЗА #{order_id}</b>",
         "━━━━━━━━━━━━━━━━━━━━",
         f"📍 <b>Адрес объекта:</b> <code>{card.get('address') or '—'}</code>",
+        *(
+            [
+                f"📌 <b>Геоточка:</b> <code>{card.get('geopoint')}</code>"
+                + (f" · <a href='{card.get('yandex_navi_url')}'>Навигатор</a>" if card.get('yandex_navi_url') else "")
+                + (f" · <a href='{card.get('yandex_maps_url')}'>Карта</a>" if card.get('yandex_maps_url') else "")
+            ]
+            if card.get("geopoint") else []
+        ),
         f"👤 <b>Клиент:</b> {card.get('client_name') or '—'}",
         f"📱 <b>Телефон клиента:</b> <code>{card.get('client_phone') or '—'}</code>",
         f"🏢 <b>B2B-партнёр:</b> {card.get('partner_name') or '—'}",
@@ -492,6 +501,32 @@ def _handle_callbacks_inner(call):
             bot.answer_callback_query(call.id, "Отчёт отправлен ✅")
         except Exception as e:
             bot.answer_callback_query(call.id, f"Ошибка: {e}")
+        return
+
+    if data in ("admin_desk_open", "admin_desk_refresh"):
+        role, rname = _resolve_bot_user_role(call.from_user.id)
+        if not (role == "admin" or is_telegram_bot_owner(call.from_user.id)):
+            bot.answer_callback_query(call.id, "Доступно только владельцам и администраторам", show_alert=True)
+            return
+        try:
+            text_desk, kb_desk = _build_admin_desk_payload(call.from_user, rname)
+            if data == "admin_desk_refresh":
+                try:
+                    bot.edit_message_text(
+                        text_desk,
+                        call.message.chat.id,
+                        call.message.message_id,
+                        parse_mode="HTML",
+                        reply_markup=kb_desk,
+                    )
+                except Exception:
+                    bot.send_message(call.message.chat.id, text_desk, parse_mode="HTML", reply_markup=kb_desk)
+                bot.answer_callback_query(call.id, "Ссылка обновлена (действует 5 мин) ✅")
+            else:
+                bot.answer_callback_query(call.id)
+                bot.send_message(call.message.chat.id, text_desk, parse_mode="HTML", reply_markup=kb_desk)
+        except Exception as e:
+            bot.answer_callback_query(call.id, f"Ошибка генерации ссылки: {e}", show_alert=True)
         return
 
     if data == "admin_mounting_cards":
@@ -1125,12 +1160,13 @@ def process_cancel_reason(message, order_id, original_msg_id):
 def handle_admin_cmd(message):
     if not is_telegram_bot_owner(message.from_user.id):
         return
-    render_url = os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
+    render_url = get_public_base_url()
     admin_app_url = f"{render_url}/app?v={ASSET_VERSION}&spec={WAREHOUSE_BASELINE_REVISION}&admin=1"
     low_items = list_stock_items(low_only=True)
     low_note = f"\n⚠️ <b>Низкий остаток на складе:</b> {len(low_items)} поз." if low_items else "\n✅ Остатки склада в норме."
     kb = tele_types.InlineKeyboardMarkup(row_width=1)
     kb.add(
+        tele_types.InlineKeyboardButton("🖥 ПК-ВЕРСИЯ (В БРАУЗЕРЕ НА ВЕСЬ ЭКРАН)", callback_data="admin_desk_open"),
         tele_types.InlineKeyboardButton("👑 КАБИНЕТ АДМИНИСТРАТОРА (/staff)", web_app=tele_types.WebAppInfo(url=f"{render_url}/staff?v={ASSET_VERSION}")),
         tele_types.InlineKeyboardButton("🚀 СОЗДАТЬ ЗАКАЗ (КАК КЛИЕНТ)", web_app=tele_types.WebAppInfo(url=f"{render_url}/app?v={ASSET_VERSION}&spec={WAREHOUSE_BASELINE_REVISION}")),
         tele_types.InlineKeyboardButton("⚙️ Редактор прайса и смет", web_app=tele_types.WebAppInfo(url=admin_app_url)),
@@ -1245,11 +1281,12 @@ def handle_myid_cmd(message):
         "foreman": "👷 Бригадир",
         "partner": "🤝 Клиент / B2B-партнёр",
     }
-    extra = (
-        "\n\nОткройте рабочий кабинет командой /staff"
-        if role in ("admin", "warehouse", "foreman")
-        else "\n\nПередайте этот Telegram ID администратору, чтобы он добавил вас в кабинет склада или бригадира."
-    )
+    if role == "admin":
+        extra = "\n\nДоступные кабинеты: /staff (мобильный) и /desk (ПК-версия в браузере на весь экран)"
+    elif role in ("warehouse", "foreman"):
+        extra = "\n\nОткройте рабочий кабинет командой /staff"
+    else:
+        extra = "\n\nПередайте этот Telegram ID администратору, чтобы он добавил вас в кабинет склада или бригадира."
     bot.send_message(
         message.chat.id,
         f"🆔 <b>Ваш Telegram ID:</b> <code>{tid}</code>\n"
@@ -1258,11 +1295,77 @@ def handle_myid_cmd(message):
     )
 
 
+def _lookup_admin_email_by_tg_id(tg_user_id) -> str:
+    try:
+        from blueprints.shared import IOS_USERS_DB, load_ios_users, builtin_staff_accounts_live
+        load_ios_users()
+        tid = str(tg_user_id).strip()
+        for rec in list(builtin_staff_accounts_live().values()) + list(IOS_USERS_DB.values()):
+            if str(rec.get("id") or "").strip() == tid and not rec.get("blocked"):
+                em = str(rec.get("email") or "").strip().lower()
+                if em:
+                    return em
+    except Exception:
+        pass
+    return ""
+
+
+def _build_admin_desk_payload(tg_user, resolved_name: str = "") -> tuple[str, tele_types.InlineKeyboardMarkup]:
+    import datetime as _dt
+    from blueprints.desk_bp import create_browser_handoff_url
+
+    tid = str(getattr(tg_user, "id", "") or "").strip()
+    tg_first = str(getattr(tg_user, "first_name", "") or "").strip()
+    tg_last = str(getattr(tg_user, "last_name", "") or "").strip()
+    tg_full = f"{tg_first} {tg_last}".strip()
+    display_name = resolved_name or tg_full or "Владелец"
+    email = _lookup_admin_email_by_tg_id(tid)
+
+    handoff_url, _ = create_browser_handoff_url(
+        tid,
+        email=email,
+        name=display_name,
+        role="admin",
+        ttl_seconds=300,
+    )
+    now_hhmm = _dt.datetime.now().strftime("%H:%M:%S")
+    kb = tele_types.InlineKeyboardMarkup(row_width=1)
+    kb.add(
+        tele_types.InlineKeyboardButton("🖥 Открыть ПК-версию в браузере (на весь экран)", url=handoff_url),
+        tele_types.InlineKeyboardButton("🔄 Обновить ссылку для входа", callback_data="admin_desk_refresh"),
+    )
+    text = (
+        "🖥 <b>ПК-версия «МИШКА» (/desk)</b>\n"
+        f"👤 {display_name} (<code>{tid}</code>)\n\n"
+        "Нажмите кнопку ниже — кабинет откроется в системном браузере <b>на весь экран</b> с автоматическим входом без пароля.\n"
+        f"<i>Одноразовая ссылка создана в {now_hhmm} и действует 5 минут. Если она устареет, нажмите «Обновить ссылку».</i>"
+    )
+    return text, kb
+
+
+@bot.message_handler(commands=['desk', 'pc', 'desktop'])
+def handle_desk_cmd(message):
+    tid = message.from_user.id
+    role, rname = _resolve_bot_user_role(tid)
+    if not (role == "admin" or is_telegram_bot_owner(tid)):
+        bot.send_message(
+            message.chat.id,
+            "🔒 <b>ПК-версия «МИШКА» доступна только владельцам и администраторам.</b>",
+            parse_mode="HTML",
+        )
+        return
+    try:
+        text_desk, kb_desk = _build_admin_desk_payload(message.from_user, rname)
+        bot.send_message(message.chat.id, text_desk, parse_mode="HTML", reply_markup=kb_desk)
+    except Exception as e:
+        bot.send_message(message.chat.id, f"⚠️ Не удалось сформировать ссылку для входа в ПК-версию: {e}")
+
+
 @bot.message_handler(commands=['staff', 'cabinet', 'work'])
 def handle_staff_cmd(message):
     tid = message.from_user.id
     role, rname = _resolve_bot_user_role(tid)
-    render_url = os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
+    render_url = get_public_base_url()
     staff_url = f"{render_url}/staff?v={ASSET_VERSION}"
 
     if role not in ("admin", "warehouse", "foreman"):
@@ -1288,6 +1391,8 @@ def handle_staff_cmd(message):
     }
     kb = tele_types.InlineKeyboardMarkup(row_width=1)
     kb.add(tele_types.InlineKeyboardButton(btn_titles[role], web_app=tele_types.WebAppInfo(url=staff_url)))
+    if role == "admin":
+        kb.add(tele_types.InlineKeyboardButton("🖥 ПК-ВЕРСИЯ (В БРАУЗЕРЕ НА ВЕСЬ ЭКРАН)", callback_data="admin_desk_open"))
     bot.send_message(
         message.chat.id,
         f"<b>{btn_titles[role]}</b>\n"
@@ -1323,7 +1428,7 @@ def handle_start(message):
                 "⚠️ Код привязки недействителен или истёк (срок действия 15 минут). Запросите новую ссылку в приложении.",
             )
 
-    render_url = os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
+    render_url = get_public_base_url()
     ref_q = ""
     if len(text_parts) > 1 and text_parts[1].lower().startswith("ref_"):
         raw_ref = text_parts[1].strip()[4:].upper()
@@ -1339,6 +1444,7 @@ def handle_start(message):
         inline_kb.add(
             tele_types.InlineKeyboardButton("🚀 СОЗДАТЬ ЗАКАЗ (КАК КЛИЕНТ) 📦", web_app=tele_types.WebAppInfo(url=web_app_url)),
             tele_types.InlineKeyboardButton("👑 КАБИНЕТ АДМИНИСТРАТОРА (КАРТОЧКИ / ДОСТУПЫ)", web_app=tele_types.WebAppInfo(url=staff_url)),
+            tele_types.InlineKeyboardButton("🖥 ПК-ВЕРСИЯ (В БРАУЗЕРЕ НА ВЕСЬ ЭКРАН)", callback_data="admin_desk_open"),
             tele_types.InlineKeyboardButton("📍 Где наш склад? (Маршрут Яндекс)", url=YANDEX_MAPS_URL),
         )
     elif role == "warehouse":

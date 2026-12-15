@@ -4,6 +4,7 @@
 Использует встроенный в ReportLab QrCodeWidget + renderSVG (без внешних C-зависимостей).
 """
 import os
+from storage_utils import get_public_base_url
 from reportlab.graphics.barcode import qr
 from reportlab.graphics.shapes import Drawing
 from reportlab.graphics import renderSVG
@@ -11,7 +12,7 @@ from reportlab.graphics import renderSVG
 
 def build_order_pickup_url(order_id: str, base_url: str = "") -> str:
     oid = str(order_id or "").strip()
-    root = (base_url or os.getenv("RENDER_EXTERNAL_URL") or "https://mishka-kesson-app.onrender.com").strip().rstrip("/")
+    root = (str(base_url or "").strip().rstrip("/") or get_public_base_url())
     return f"{root}/app?pickup_order={oid}"
 
 

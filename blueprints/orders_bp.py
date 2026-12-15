@@ -100,8 +100,9 @@ def api_calculate():
     items = apply_personal_modifier_to_items(raw_items, mod_pct, cat_modifiers=cat_mods)
     total = sum(x["price"] * x["qty"] for x in items)
     try:
-        from delivery_module import apply_delivery_to_order_items
+        from delivery_module import apply_delivery_to_order_items, apply_works_distance_surcharge_to_items
         items, _ = apply_delivery_to_order_items(items, data)
+        items, _ = apply_works_distance_surcharge_to_items(items, data)
         total = sum(x["price"] * x["qty"] for x in items)
     except Exception:
         pass
@@ -214,9 +215,14 @@ def api_generate_quote_pdf():
             mod_pct = float(disc_entry.get("percent", 0.0)) if disc_entry else 0.0
             items = apply_personal_modifier_to_items(raw_items, mod_pct)
             try:
-                from delivery_module import ensure_delivery_pricing_in_data, apply_delivery_to_order_items
+                from delivery_module import (
+                    ensure_delivery_pricing_in_data,
+                    apply_delivery_to_order_items,
+                    apply_works_distance_surcharge_to_items,
+                )
                 data2 = ensure_delivery_pricing_in_data(dict(data))
                 items, _ = apply_delivery_to_order_items(items, data2)
+                items, _ = apply_works_distance_surcharge_to_items(items, data2)
             except Exception:
                 pass
         if not items:
@@ -1276,6 +1282,31 @@ def api_v2_order_mounting_card(order_id):
                 addr = str(data.get("address") or "").strip()
                 order["delivery_address"] = addr
                 raw["delivery_address"] = addr
+            if "geopoint" in data or "delivery_lat" in data or "delivery_lon" in data:
+                lat_v = data.get("delivery_lat")
+                lon_v = data.get("delivery_lon")
+                if (lat_v is None or lon_v is None) and data.get("geopoint"):
+                    try:
+                        from delivery_module import parse_coordinates
+                        parsed_pt = parse_coordinates(str(data.get("geopoint") or ""))
+                        if parsed_pt:
+                            lat_v, lon_v = parsed_pt
+                    except Exception:
+                        pass
+                if lat_v is not None and lon_v is not None and str(lat_v).strip() != "" and str(lon_v).strip() != "":
+                    try:
+                        lat_f, lon_f = float(lat_v), float(lon_v)
+                        from delivery_module import yandex_navi_url, yandex_maps_url
+                        order["delivery_lat"] = lat_f
+                        order["delivery_lon"] = lon_f
+                        raw["delivery_lat"] = lat_f
+                        raw["delivery_lon"] = lon_f
+                        order["yandex_navi_url"] = yandex_navi_url(lat_f, lon_f)
+                        raw["yandex_navi_url"] = order["yandex_navi_url"]
+                        order["yandex_maps_url"] = yandex_maps_url(lat_f, lon_f)
+                        raw["yandex_maps_url"] = order["yandex_maps_url"]
+                    except (TypeError, ValueError):
+                        pass
             if "mounting_date" in data:
                 raw["delivery_time"] = str(data.get("mounting_date") or "").strip()
             if "foreman_note" in data:
@@ -1318,6 +1349,12 @@ def api_v2_order_mounting_card(order_id):
             "order_number": card["order_number"],
             "mounting_date": card["mounting_date"],
             "address": card["address"],
+            "geopoint": card.get("geopoint", ""),
+            "delivery_lat": card.get("delivery_lat"),
+            "delivery_lon": card.get("delivery_lon"),
+            "yandex_navi_url": card.get("yandex_navi_url", ""),
+            "yandex_maps_url": card.get("yandex_maps_url", ""),
+            "delivery_distance_km": card.get("delivery_distance_km"),
             "client_name": card["client_name"],
             "client_phone": card["client_phone"],
             "partner_name": card["partner_name"],
@@ -1554,7 +1591,8 @@ def api_v2_assign_foreman(order_id):
         try:
             import os as _os
             from blueprints.core_bp import ASSET_VERSION
-            render_url = _os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
+            from storage_utils import get_public_base_url
+            render_url = get_public_base_url()
             staff_url = f"{render_url}/staff?v={ASSET_VERSION}&order={oid}"
             kb_fm = tele_types.InlineKeyboardMarkup(row_width=1)
             kb_fm.add(tele_types.InlineKeyboardButton("👷 Открыть монтажную карточку", web_app=tele_types.WebAppInfo(url=staff_url)))

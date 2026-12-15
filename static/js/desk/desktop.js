@@ -135,8 +135,60 @@ const Desk = (() => {
   function switchAuthTab(tab) {
     document.getElementById('authTabPass').classList.toggle('active', tab === 'password');
     document.getElementById('authTabOtp').classList.toggle('active', tab === 'otp');
+    document.getElementById('authTabReset')?.classList.toggle('active', tab === 'reset');
     document.getElementById('authPassPane').classList.toggle('hidden', tab !== 'password');
     document.getElementById('authOtpPane').classList.toggle('hidden', tab !== 'otp');
+    document.getElementById('authResetPane')?.classList.toggle('hidden', tab !== 'reset');
+  }
+
+  async function requestPasswordReset() {
+    const email = (document.getElementById('deskResetEmail').value || '').trim();
+    const msg = document.getElementById('deskResetMsg');
+    msg.classList.add('hidden');
+    try {
+      const resp = await api('/api/auth/request_password_reset', {
+        method: 'POST',
+        body: JSON.stringify({ email }),
+      });
+      document.getElementById('deskResetStep2').classList.remove('hidden');
+      document.getElementById('btnConfirmReset').classList.remove('hidden');
+      msg.style.color = 'var(--emerald)';
+      msg.textContent = resp.message || 'Код для сброса пароля отправлен на почту.';
+      msg.classList.remove('hidden');
+    } catch (e) {
+      msg.style.color = 'var(--danger)';
+      msg.textContent = e.message;
+      msg.classList.remove('hidden');
+    }
+  }
+
+  async function confirmPasswordReset() {
+    const email = (document.getElementById('deskResetEmail').value || '').trim();
+    const code = (document.getElementById('deskResetCode').value || '').trim();
+    const password = (document.getElementById('deskResetPass').value || '').trim();
+    const msg = document.getElementById('deskResetMsg');
+    msg.classList.add('hidden');
+    try {
+      const resp = await api('/api/auth/confirm_password_reset', {
+        method: 'POST',
+        body: JSON.stringify({ email, code, password }),
+      });
+      if (resp.data?.token) {
+        try { localStorage.setItem('mishka_auth_token', resp.data.token); } catch (e) {}
+      }
+      if (resp.data) {
+        enterWorkspace(resp.data);
+        toast('Пароль обновлён');
+        return;
+      }
+      msg.style.color = 'var(--emerald)';
+      msg.textContent = 'Пароль успешно обновлён. Войдите с новым паролем.';
+      msg.classList.remove('hidden');
+    } catch (e) {
+      msg.style.color = 'var(--danger)';
+      msg.textContent = e.message;
+      msg.classList.remove('hidden');
+    }
   }
 
   async function loginPassword() {
@@ -218,6 +270,26 @@ const Desk = (() => {
     location.reload();
   }
 
+  async function openInFullBrowser() {
+    const tg = window.Telegram?.WebApp;
+    let targetUrl = window.location.origin + '/desk';
+    try {
+      const resp = await api('/api/desk/browser_handoff', {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      if (resp && resp.url) targetUrl = resp.url;
+    } catch (e) {}
+    if (tg && typeof tg.openLink === 'function') {
+      try {
+        tg.openLink(targetUrl, { try_instant_view: false });
+        return;
+      } catch (e) {}
+    }
+    const w = window.open(targetUrl, '_blank', 'noopener');
+    if (!w) window.location.href = targetUrl;
+  }
+
   async function init() {
     try {
       const saved = localStorage.getItem('mishka_desk_theme');
@@ -226,11 +298,44 @@ const Desk = (() => {
       applyTheme('light');
     }
     try {
-      window.Telegram?.WebApp?.ready?.();
-      window.Telegram?.WebApp?.expand?.();
+      const tg = window.Telegram?.WebApp;
+      if (tg) {
+        tg.ready?.();
+        tg.expand?.();
+        if (typeof tg.requestFullscreen === 'function') {
+          try { tg.requestFullscreen(); } catch (e) {}
+        }
+        if (tg.initData) {
+          document.getElementById('tgBrowserBanner')?.classList.remove('hidden');
+        }
+      }
     } catch (e) {}
 
     bindGlobalSearch();
+
+    // Бесшовный одноразовый вход при открытии из Telegram во внешнем браузере
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const handoff = (params.get('handoff') || '').trim();
+      if (handoff) {
+        try { window.history.replaceState(null, '', '/desk'); } catch (e) {}
+        const exch = await fetch('/api/desk/browser_handoff/exchange', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ handoff }),
+        });
+        if (exch.ok) {
+          const exchData = await exch.json();
+          if (exchData?.data?.token) {
+            try { localStorage.setItem('mishka_auth_token', exchData.data.token); } catch (e) {}
+          }
+          if (exchData?.data) {
+            enterWorkspace(exchData.data);
+            return;
+          }
+        }
+      }
+    } catch (e) {}
 
     try {
       const me = await api('/api/auth/me');
@@ -631,6 +736,7 @@ const Desk = (() => {
           <div class="kv-k">Клиент</div><div class="kv-v">${esc(o.clientName || '—')} (${esc(o.phone || '—')})</div>
           <div class="kv-k">Получение</div><div class="kv-v">${esc(o.deliveryType || '—')}</div>
           <div class="kv-k">Адрес / время</div><div class="kv-v">${esc(o.deliveryAddress || o.deliveryInfo || '—')}</div>
+          ${(o.deliveryLat != null && o.deliveryLon != null) ? `<div class="kv-k">Геоточка</div><div class="kv-v tabular"><code>${Number(o.deliveryLat).toFixed(6)}, ${Number(o.deliveryLon).toFixed(6)}</code>${o.deliveryDistanceKm ? ` (${Math.round(Number(o.deliveryDistanceKm))} км)` : ''} · <a href="${esc(o.yandexNavURL || `https://yandex.ru/maps/?pt=${Number(o.deliveryLon).toFixed(6)},${Number(o.deliveryLat).toFixed(6)}&z=16&l=map`)}" target="_blank">Навигатор ↗</a> · <a href="https://yandex.ru/maps/?pt=${Number(o.deliveryLon).toFixed(6)},${Number(o.deliveryLat).toFixed(6)}&z=16&l=map" target="_blank">Карта ↗</a></div>` : ''}
           <div class="kv-k">Бригадир</div><div class="kv-v">${esc(o.assignedForemanName || 'Не назначен')}</div>
           ${hideMoney ? '' : `<div class="kv-k">Итого</div><div class="kv-v tabular" style="font-weight:800; font-size:15px;">${fmtRub(o.totalSum)} ${o.paymentMethod ? '· ' + esc(o.paymentMethod) : ''}</div>`}
         </div>
@@ -1372,7 +1478,7 @@ const Desk = (() => {
   document.addEventListener('DOMContentLoaded', init);
 
   return {
-    toggleTheme, toggleSidebar, switchAuthTab, loginPassword, sendEmailOtp, verifyEmailOtp, logout,
+    toggleTheme, toggleSidebar, openInFullBrowser, switchAuthTab, loginPassword, sendEmailOtp, verifyEmailOtp, requestPasswordReset, confirmPasswordReset, logout,
     navigate, loadDashboard, setChartMode, exportOrdersCsv, downloadAnalyticsXlsx, downloadWithAuth,
     loadOrders, renderOrdersTable, openOrderDrawer, closeOrderDrawer,
     orderConfirmWarehouse, toggleOrderItem, orderCollectAll, orderUpdateStatus, orderMarkPaid, orderCancel, assignForeman,

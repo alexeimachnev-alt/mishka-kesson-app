@@ -19,6 +19,7 @@ COPY *.py ./
 COPY blueprints/ ./blueprints/
 COPY templates/ ./templates/
 COPY static/ ./static/
+COPY scripts/ ./scripts/
 
 RUN mkdir -p /app/data
 

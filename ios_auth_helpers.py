@@ -332,11 +332,35 @@ def resolve_user_by_token(token: str, users_db: dict, builtin: dict) -> Optional
     sess = db_lookup_session(hash_token(token))
     if sess:
         em = str(sess.get("user_email") or "").strip().lower()
+        if em.startswith("handoff:"):
+            return None
         rec = merged.get(em)
         if rec and not rec.get("blocked"):
             out = dict(rec)
             out["role"] = normalize_role(out.get("role"))
             return out
+        uid = str(sess.get("user_id") or "").strip()
+        if uid:
+            try:
+                from staff_env_roles import resolve_env_role_for_tg_id
+                env_actor = resolve_env_role_for_tg_id(uid)
+                if env_actor:
+                    return env_actor
+            except Exception:
+                pass
+            for rec_item in merged.values():
+                if str(rec_item.get("id") or "").strip() == uid and not rec_item.get("blocked"):
+                    out = dict(rec_item)
+                    out["role"] = normalize_role(out.get("role"))
+                    return out
+            if em.startswith("tg_session:"):
+                return {
+                    "id": uid,
+                    "email": "",
+                    "name": "Партнёр",
+                    "role": normalize_role(sess.get("role", ROLE_PARTNER)),
+                    "approval_status": "approved",
+                }
         return None
     for rec in merged.values():
         stored_tok = str(rec.get("token") or "")

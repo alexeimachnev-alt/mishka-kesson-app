@@ -120,7 +120,8 @@ def _send_tg_message(chat_id: str, text: str, webapp_url: str = "") -> bool:
 def run_retention_cycle_now(force_all: bool = False) -> dict:
     init_db_and_migrate()
     now = time.time()
-    render_url = os.getenv("RENDER_EXTERNAL_URL", "https://mishka-kesson-app.onrender.com").rstrip("/")
+    from storage_utils import get_public_base_url
+    render_url = get_public_base_url()
     try:
         from blueprints.core_bp import ASSET_VERSION
         webapp_url = f"{render_url}/app?v={ASSET_VERSION}"

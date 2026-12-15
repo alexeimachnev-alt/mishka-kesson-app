@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ПК «МИШКА» — B2B Рабочий стол</title>
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="/static/css/desktop.css?v={{ asset_version }}">
 </head>
 <body>
@@ -31,9 +31,10 @@
         </button>
       </div>
 
-      <div class="auth-tabs">
-        <button type="button" id="authTabPass" class="auth-tab active" onclick="Desk.switchAuthTab('password')">Вход по паролю</button>
-        <button type="button" id="authTabOtp" class="auth-tab" onclick="Desk.switchAuthTab('otp')">Регистрация / Код</button>
+      <div class="auth-tabs" style="grid-template-columns:repeat(3, 1fr);">
+        <button type="button" id="authTabPass" class="auth-tab active" onclick="Desk.switchAuthTab('password')">Вход</button>
+        <button type="button" id="authTabOtp" class="auth-tab" onclick="Desk.switchAuthTab('otp')">Регистрация</button>
+        <button type="button" id="authTabReset" class="auth-tab" onclick="Desk.switchAuthTab('reset')">Сброс</button>
       </div>
 
       <div id="authPassPane">
@@ -78,6 +79,28 @@
         <div style="display:flex; gap:8px;">
           <button type="button" id="btnSendOtp" class="btn btn-primary" style="flex:1; height:40px;" onclick="Desk.sendEmailOtp()">Отправить код на почту</button>
           <button type="button" id="btnVerifyOtp" class="btn btn-emerald hidden" style="flex:1; height:40px;" onclick="Desk.verifyEmailOtp()">Подтвердить и войти</button>
+        </div>
+      </div>
+
+      <div id="authResetPane" class="hidden">
+        <div style="margin-bottom:10px;">
+          <label class="field-label">Email аккаунта</label>
+          <input id="deskResetEmail" class="input" type="email" placeholder="partner@company.ru">
+        </div>
+        <div id="deskResetStep2" class="hidden">
+          <div style="margin-bottom:10px;">
+            <label class="field-label">6-значный код из письма</label>
+            <input id="deskResetCode" class="input tabular" type="text" maxlength="6" placeholder="000000">
+          </div>
+          <div style="margin-bottom:12px;">
+            <label class="field-label">Новый пароль (минимум 6 символов)</label>
+            <input id="deskResetPass" class="input" type="password" placeholder="Новый пароль">
+          </div>
+        </div>
+        <div id="deskResetMsg" class="hidden" style="font-size:12.5px; margin-bottom:10px;"></div>
+        <div style="display:flex; gap:8px;">
+          <button type="button" id="btnReqReset" class="btn btn-primary" style="flex:1; height:40px;" onclick="Desk.requestPasswordReset()">Отправить код сброса</button>
+          <button type="button" id="btnConfirmReset" class="btn btn-emerald hidden" style="flex:1; height:40px;" onclick="Desk.confirmPasswordReset()">Сохранить пароль</button>
         </div>
       </div>
 
@@ -189,6 +212,10 @@
         </div>
       </header>
 
+      <div id="tgBrowserBanner" class="tg-browser-banner hidden">
+        <span>Открыто в узком окне Telegram. Для работы на весь экран откройте в системном браузере:</span>
+        <button type="button" class="btn btn-primary btn-sm" onclick="Desk.openInFullBrowser()">↗ Открыть в браузере на весь экран</button>
+      </div>
       <main class="content-wrap">
         <section id="view-dashboard" class="desk-view hidden">
           <div class="page-toolbar">

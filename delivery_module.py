@@ -30,6 +30,9 @@ OSRM_MIRROR_URL = os.getenv(
 ).rstrip("/")
 
 DELIVERY_ITEM_KEY = "delivery_truck_fee"
+WORKS_FREE_DISTANCE_KM = int(os.getenv("MISHKA_WORKS_FREE_KM", "150"))
+WORKS_EXTRA_KM_RUB = float(os.getenv("MISHKA_WORKS_EXTRA_KM_RUB", "20"))
+WORKS_DISTANCE_ITEM_KEY = "work_distance_over_150km"
 
 
 def _get_live_delivery_rates() -> tuple[float, float]:
@@ -46,6 +49,20 @@ def _get_live_delivery_rates() -> tuple[float, float]:
     return base_rub, per_km
 
 
+def works_distance_surcharge_from_km(road_km: float) -> dict:
+    """Наценка на монтажные работы при выезде дальше 150 км: 20 ₽ за каждый км сверх 150 км."""
+    raw = max(0.0, float(road_km or 0.0))
+    billed_km = int(math.ceil(raw)) if raw > 0 else 0
+    excess_km = max(0, billed_km - WORKS_FREE_DISTANCE_KM)
+    surcharge = round(excess_km * WORKS_EXTRA_KM_RUB, 2)
+    return {
+        "works_free_km": WORKS_FREE_DISTANCE_KM,
+        "works_extra_km_rub": int(WORKS_EXTRA_KM_RUB),
+        "works_extra_km": excess_km,
+        "works_over_150_surcharge": surcharge,
+    }
+
+
 def delivery_price_from_road_km(road_km: float) -> dict:
     """подача + ceil(distance_km) × ₽/км; при 0 км — только подача."""
     base_rub, per_km = _get_live_delivery_rates()
@@ -53,6 +70,7 @@ def delivery_price_from_road_km(road_km: float) -> dict:
     billed_km = int(math.ceil(raw)) if raw > 0 else 0
     variable = billed_km * per_km
     total = int(base_rub + variable)
+    works_extra = works_distance_surcharge_from_km(raw)
     return {
         "distance_km_raw": round(raw, 2),
         "distance_km_billed": billed_km,
@@ -60,11 +78,16 @@ def delivery_price_from_road_km(road_km: float) -> dict:
         "per_km_rub": int(per_km),
         "variable_rub": int(variable),
         "delivery_price": total,
+        **works_extra,
     }
 
 
 def yandex_navi_url(lat: float, lon: float) -> str:
     return f"https://yandex.ru/navi?whatshere%5Bpoint%5D={lon},{lat}&whatshere%5Bzoom%5D=16"
+
+
+def yandex_maps_url(lat: float, lon: float) -> str:
+    return f"https://yandex.ru/maps/?pt={lon:.6f},{lat:.6f}&z=16&l=map"
 
 
 def _route_osrm_base_with_geometry(
@@ -247,6 +270,7 @@ def calculate_delivery_quote(dest_lat: float, dest_lon: float) -> dict:
         "route_geometry": route_geometry,
         "is_estimated": is_estimated,
         "yandex_navi_url": yandex_navi_url(dest_lat, dest_lon),
+        "yandex_maps_url": yandex_maps_url(dest_lat, dest_lon),
         **pricing,
     }
 
@@ -467,6 +491,9 @@ def ensure_delivery_pricing_in_data(data: dict) -> dict:
         d["delivery_per_km_rub"] = quote["per_km_rub"]
         d["delivery_variable_rub"] = quote["variable_rub"]
         d["yandex_navi_url"] = quote.get("yandex_navi_url") or yandex_navi_url(lat_f, lon_f)
+        d["yandex_maps_url"] = quote.get("yandex_maps_url") or yandex_maps_url(lat_f, lon_f)
+        d["works_extra_km"] = quote.get("works_extra_km", 0)
+        d["works_over_150_surcharge"] = quote.get("works_over_150_surcharge", 0.0)
         if not d.get("delivery_address"):
             rev = geocode_reverse(lat_f, lon_f)
             if rev.get("status") == "ok":
@@ -512,6 +539,71 @@ def apply_delivery_to_order_items(items: list, data: dict) -> tuple[list, float]
     return filtered, price
 
 
+def _item_is_work_for_distance(it: dict) -> bool:
+    key = str(it.get("item_key") or it.get("code") or "").strip().lower()
+    if key == WORKS_DISTANCE_ITEM_KEY:
+        return False
+    if it.get("is_work"):
+        return True
+    cat = str(it.get("category") or "").strip().lower()
+    if cat in ("works", "work"):
+        return True
+    if key.startswith("work_"):
+        return True
+    if str(it.get("name") or "").strip().startswith("[Работа]"):
+        return True
+    return False
+
+
+def apply_works_distance_surcharge_to_items(items: list, data: dict) -> tuple[list, float]:
+    """
+    Добавляет наценку на монтажные работы за удалённость объекта свыше 150 км (+20 ₽/км).
+    Применяется только если в заказе есть монтажные работы и точка на карте > 150 км.
+    """
+    filtered = [
+        it for it in (items or [])
+        if str(it.get("item_key") or it.get("code") or "").strip().lower() != WORKS_DISTANCE_ITEM_KEY
+    ]
+    has_works = any(_item_is_work_for_distance(it) for it in filtered)
+    if not has_works:
+        return filtered, 0.0
+
+    km_raw = data.get("delivery_distance_km_billed")
+    if km_raw is None or km_raw == "":
+        km_raw = data.get("delivery_distance_km")
+    if km_raw is None or km_raw == "":
+        km_raw = data.get("delivery_distance_km_raw")
+    try:
+        km_val = float(km_raw or 0.0)
+    except (TypeError, ValueError):
+        km_val = 0.0
+
+    calc = works_distance_surcharge_from_km(km_val)
+    excess_km = int(calc["works_extra_km"])
+    surcharge = float(calc["works_over_150_surcharge"])
+    if excess_km <= 0 or surcharge <= 0:
+        return filtered, 0.0
+
+    km_billed = int(math.ceil(km_val))
+    per_km = float(WORKS_EXTRA_KM_RUB)
+    line = {
+        "item_key": WORKS_DISTANCE_ITEM_KEY,
+        "name": (
+            f"[Работа] Выезд монтажной бригады свыше {WORKS_FREE_DISTANCE_KM} км "
+            f"({km_billed} км: +{excess_km} км × {int(per_km)} ₽)"
+        ),
+        "qty": float(excess_km),
+        "unit": "км",
+        "price": round(per_km, 2),
+        "base_price": round(per_km, 2),
+        "category": "works",
+        "is_work": True,
+        "_modifier_applied": True,
+    }
+    filtered.append(line)
+    return filtered, surcharge
+
+
 def delivery_admin_logistics_block(data: dict) -> str:
     if not order_needs_goods_delivery_fee(data):
         return ""
@@ -531,5 +623,16 @@ def delivery_admin_logistics_block(data: dict) -> str:
     lat = data.get("delivery_lat")
     lon = data.get("delivery_lon")
     if lat is not None and lon is not None:
-        lines.append(f"📌 <b>Координаты:</b> <code>{lat}, {lon}</code>")
+        lines.append(f"📌 <b>Координаты:</b> <code>{float(lat):.6f}, {float(lon):.6f}</code>")
+    try:
+        km_n = float(km or 0)
+        if km_n > WORKS_FREE_DISTANCE_KM and (data.get("include_works") or str(data.get("mode", "")).lower() in ("works", "combined")):
+            ex = works_distance_surcharge_from_km(km_n)
+            if ex["works_extra_km"] > 0:
+                lines.append(
+                    f"🛠 <b>Выезд на монтаж свыше {WORKS_FREE_DISTANCE_KM} км:</b> "
+                    f"+{ex['works_extra_km']} км × {ex['works_extra_km_rub']} ₽ = <b>{int(ex['works_over_150_surcharge']):,} ₽</b>"
+                )
+    except Exception:
+        pass
     return "\n".join(lines)
