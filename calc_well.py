@@ -41,8 +41,8 @@ def get_well_items(data):
     elif equip_type in ("kesson_ga", "adapter") and chosen_tank_key in VFD_TANK_KEYS:
         chosen_tank_key = "tank_100vt"
     chosen_pump_key = str(data.get("chosen_pump", "pump_none"))
-    include_heat_cable = bool(data.get("include_heat_cable", False))
-    heat_cable_len = float(data.get("heat_cable_length", 3 * len(route_lengths)))
+    heat_houses = selected_heat_houses(data, houses_count)
+    heat_cable_len = float(data.get("heat_cable_length", 3 * len(heat_houses)))
     include_adapter_hydrants = bool(data.get("include_adapter_hydrants", False))
     sgon_32_qty = int(data.get("sgon_32_qty", 0))
 
@@ -165,10 +165,10 @@ def get_well_items(data):
         })
 
     # 3. Если включен греющий кабель -> обязательно добавляем Монтажный набор (1400 руб. за каждый ввод/дом)
-    if include_heat_cable and heat_cable_len > 0:
+    if heat_houses and heat_cable_len > 0:
         items.extend([
             {"item_key": "heat_cable", "name": "Кабель греющий саморегулирующийся (защита от замерзания)", "qty": heat_cable_len, "unit": "м", "unit_key": "unit_m", "price": PRICES["heat_cable"]},
-            {"item_key": "heat_cable_kit", "name": "Монтажный набор для греющего кабеля", "qty": len(route_lengths), "unit": "шт", "unit_key": "unit_pcs", "price": PRICES["heat_cable_kit"]},
+            {"item_key": "heat_cable_kit", "name": "Монтажный набор для греющего кабеля", "qty": len(heat_houses), "heat_houses": heat_houses, "unit": "шт", "unit_key": "unit_pcs", "price": PRICES["heat_cable_kit"]},
         ])
 
     if equip_type != "adapter" and sgon_32_qty > 0:
@@ -201,6 +201,21 @@ def get_well_items(data):
     return items if bundle_reference else price_heat_set(group_pipes(items))
 
 
+def selected_heat_houses(data, count):
+    from calc_module import OrderValidationError
+    selected = data.get("heat_houses")
+    if selected is None:
+        selected = next((x["heat_houses"] for x in data.get("items") or []
+                         if x.get("item_key") == "heat_cable_kit" and "heat_houses" in x), None)
+    if selected is None:
+        return [1] if data.get("include_heat_cable") else []
+    if (not isinstance(selected, list)
+            or any(type(n) is not int or not 1 <= n <= count for n in selected)
+            or len(set(selected)) != len(selected)):
+        raise OrderValidationError("Проверьте выбор домов для греющего кабеля")
+    return sorted(selected)
+
+
 HEAT_SET_PRICE = 5500.0
 HEAT_KEYS = frozenset(("heat_cable", "heat_cable_kit"))
 
@@ -218,6 +233,8 @@ def price_heat_set(items):
                 item.update(price=0.0 if cable else HEAT_SET_PRICE,
                             name="Греющий кабель (входит в комплект)" if cable else
                                  "Греющий кабель + монтажный комплект")
+                if not cable and item.get("heat_houses"):
+                    item["name"] += " · " + ", ".join(f"дом №{n}" for n in item["heat_houses"])
             else:
                 item.update(price=PRICES[key], name="Греющий кабель" if key == "heat_cable"
                             else "Монтажный набор для греющего кабеля")

@@ -17,6 +17,7 @@ def sums(equip_type, houses_count):
         "distance_2": 20,
         "houses_count": houses_count,
         "include_heat_cable": True,
+        "heat_houses": list(range(1, houses_count + 1)),
         "heat_cable_length": 3 * houses_count,
         "price_tier": "dealer",
     }

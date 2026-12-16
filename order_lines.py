@@ -80,6 +80,8 @@ def checkout(data):
     if goods and data.get('mode', 'well') not in ('extras', 'septic', 'storm', 'drainage'):
         params = dict(data, distances=routes(data, True), bundle_reference=False)
         base = get_well_items(params)
+        selected = next((x['heat_houses'] for x in base if x.get('heat_houses')), [])
+        data['heat_houses'] = selected
         for line in base:
             rows[line['item_key']] = tag_item_category(line)
     result = []

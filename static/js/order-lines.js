@@ -108,6 +108,14 @@ window.orderLines = function (box, id, headers, refresh) {
 
 // По одному комплекту на ввод. Кабель остаётся в ведомости в метрах.
 window.priceHeatSet = function (items, prices, factor = 1) {
+  if (document.getElementById('cHeatCable') && window.heatSelection) {
+    const ids = window.heatSelection.selected();
+    const kit = items.find(it => it.item_key === 'heat_cable_kit');
+    if (kit && ids.length) {
+      kit.heat_houses = ids;
+      kit.qty = ids.length;
+    }
+  }
   const has = key => items.some(it => it.item_key === key && it.qty > 0);
   const paired = has('heat_cable') && has('heat_cable_kit');
   for (const it of items) {
@@ -119,6 +127,8 @@ window.priceHeatSet = function (items, prices, factor = 1) {
     it.name = paired
       ? (cable ? 'Греющий кабель (входит в комплект)' : 'Греющий кабель + монтажный комплект')
       : (cable ? 'Греющий кабель' : 'Монтажный набор для греющего кабеля');
+    if (paired && !cable && it.heat_houses?.length)
+      it.name += ' · ' + it.heat_houses.map(n => 'дом №' + n).join(', ');
   }
 };
 
@@ -133,8 +143,81 @@ document.addEventListener('DOMContentLoaded', () => {
   if (hint) hint.textContent = '5 500 ₽ за ввод. Длина кабеля входит в стоимость.';
   const option = document.querySelector('#extraCatalogSelect option[value="heat_cable"]');
   if (option) option.textContent = 'Греющий кабель + монтажный комплект (5 500 ₽ за ввод)';
+  const enabled = desktop || document.getElementById('include_heat_cable');
+  if (!enabled) return;
+  const count = document.getElementById(desktop ? 'cHouses' : 'houses_count');
+  const length = document.getElementById(desktop ? 'cHeatLen' : 'heat_cable_length');
+  const single = enabled.closest('label');
+  const singleDisplay = single.style.display;
+  const choices = document.createElement('div');
+  choices.style.cssText = 'width:100%;padding:8px 0';
+  choices.innerHTML = '<b>Греющий кабель + монтажный комплект</b><div>Выберите дома · 5 500 ₽ за каждый</div>';
+  single.after(choices);
+  const checks = [1, 2].map(n => {
+    const label = document.createElement('label');
+    label.style.cssText = 'display:inline-flex;align-items:center;gap:6px;margin:12px 20px 0 0;cursor:pointer';
+    label.innerHTML = '<input type="checkbox" id="heatHouse' + n + '"> Дом №' + n;
+    choices.append(label);
+    return label.firstChild;
+  });
+  const selected = () => Number(count.value) === 2
+    ? [1,2].filter(n => checks[n-1].checked) : (enabled.checked ? [1] : []);
+  let multi = false;
+  const sync = (restore) => {
+    const two = Number(count.value) === 2;
+    if (Array.isArray(restore) || two !== multi) {
+      const ids = restore ?? (multi ? selectedBeforeSwitch() : (enabled.checked ? [1] : []));
+      checks.forEach((el,i) => el.checked = ids.includes(i+1));
+      if (!two) enabled.checked = ids.includes(1);
+      multi = two;
+      if (!length.dataset.userTouched) length.value = 3 * Math.max(1, selected().length);
+    }
+    choices.style.display = two ? 'block' : 'none';
+    single.style.display = two ? 'none' : singleDisplay;
+    if (two) enabled.checked = selected().length > 0;
+    if (desktop) document.getElementById('cHeatLenWrap').classList.toggle('hidden', !enabled.checked);
+  };
+  function selectedBeforeSwitch() { return checks[0].checked ? [1] : []; }
+  window.heatSelection = {sync, selected};
+  if (desktop) {
+    count.addEventListener('change', () => sync(), true);
+    const update = () => {
+      if ((Number(count.value) === 2) !== multi) sync();
+    };
+    new MutationObserver(update).observe(document.getElementById('cDist2Wrap'), {attributes:true, attributeFilter:['class']});
+  }
+  length.addEventListener('input', () => length.dataset.userTouched = '1');
+  checks.forEach(el => el.addEventListener('change', () => {
+    sync();
+    if (!length.dataset.userTouched) length.value = 3 * Math.max(1, selected().length);
+    if (desktop) Desk.onCalcHeatToggle();
+    else {
+      const manual = isUserEdited ? currentItems.filter(it => !['heat_cable','heat_cable_kit'].includes(it.item_key)) : null;
+      window.calcWell();
+      if (manual) {
+        const heat = currentItems.filter(it => ['heat_cable','heat_cable_kit'].includes(it.item_key));
+        currentItems = manual.concat(heat);
+        isUserEdited = true;
+        window.recalcAndRender();
+      }
+    }
+  }));
+  sync();
+  if (!desktop) {
+    const reset = window.resetOrder;
+    window.resetOrder = function () {
+      delete length.dataset.userTouched;
+      sync([]);
+      reset();
+    };
+  }
   const depth = document.getElementById('pump_depth');
   if (!depth || typeof window.calcWell !== 'function') return;
+  const calculate = window.calcWell;
+  window.calcWell = function (...args) {
+    sync();
+    return calculate(...args);
+  };
   const render = window.recalcAndRender;
   const ropeLength = window.roundLengthCustom;
   let lastItems;
@@ -148,6 +231,11 @@ document.addEventListener('DOMContentLoaded', () => {
       if (rope) rope.qty = ropeLength(depth.value || 40);
       const hint = document.getElementById('depth_round_hint');
       if (hint) hint.textContent = 'Трос: ' + ropeLength(depth.value || 40) + ' м. Труба: глубина + трассы, итог кратен 5 м';
+      const kit = currentItems.find(it => it.item_key === 'heat_cable_kit');
+      if (kit && enabled.checked) {
+        kit.heat_houses = selected();
+        kit.qty = kit.heat_houses.length;
+      }
       currentItems = groupPipes(currentItems);
       lastItems = currentItems;
     }
@@ -164,6 +252,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const add = window.addCatalogItem;
   window.addCatalogItem = function () {
     const key = document.getElementById('extraCatalogSelect')?.value;
+    if (key === 'heat_cable' && multi) {
+      choices.scrollIntoView({block:'center'});
+      checks[0].focus();
+      return;
+    }
     if (!key?.startsWith('pipe_')) return add();
     const existing = currentItems.find(it => it.item_key === key);
     if (existing) existing.qty = existing.pipe_length ?? existing.qty;

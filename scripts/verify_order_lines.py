@@ -61,6 +61,7 @@ def run():
                 assert response.json['total'] == 55 * catalog()[pipe]['price']
         for count, length in [(1, 3), (1, 8), (2, 6)]:
             params = dict(include_heat_cable=True, houses_count=count, distances=[0]*count,
+                          heat_houses=list(range(1, count+1)),
                           heat_cable_length=length)
             heat = [x for x in get_well_items(params) if x['item_key'].startswith('heat_cable')]
             for lines in (heat, checkout(dict(params, items=heat))):
@@ -69,6 +70,13 @@ def run():
             for line in heat:
                 single = checkout(dict(params, items=[line]))[0]
                 assert single['price'] == catalog()[line['item_key']]['price']
+        for selected in ([], [1], [2], [1, 2]):
+            params = dict(houses_count=2, distances=[0,0], heat_houses=selected)
+            for lines in (get_well_items(params), checkout(params)):
+                heat = [x for x in lines if x['item_key'].startswith('heat_cable')]
+                assert sum(x['qty'] * x['price'] for x in heat) == len(selected)*5500
+                if heat:
+                    assert heat[-1]['heat_houses'] == selected
         work = next(x for x in catalog().values() if x['is_work'])
         assert checkout(dict(mode='works',works_items=[dict(work,price=0,qty=1)]))[0]['price'] == work['price']
         oid = response.json['order_id']
