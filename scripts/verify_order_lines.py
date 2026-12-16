@@ -59,6 +59,16 @@ def run():
                 assert response.status_code == 200, response.json
                 assert amount(response.json['items']) == 55 and len(response.json['items']) == 1
                 assert response.json['total'] == 55 * catalog()[pipe]['price']
+        for count, length in [(1, 3), (1, 8), (2, 6)]:
+            params = dict(include_heat_cable=True, houses_count=count, distances=[0]*count,
+                          heat_cable_length=length)
+            heat = [x for x in get_well_items(params) if x['item_key'].startswith('heat_cable')]
+            for lines in (heat, checkout(dict(params, items=heat))):
+                assert sum(x['qty']*x['price'] for x in lines) == 5500*count
+                assert _aggregate_physical_items(lines)['heat_cable'][0] == length
+            for line in heat:
+                single = checkout(dict(params, items=[line]))[0]
+                assert single['price'] == catalog()[line['item_key']]['price']
         work = next(x for x in catalog().values() if x['is_work'])
         assert checkout(dict(mode='works',works_items=[dict(work,price=0,qty=1)]))[0]['price'] == work['price']
         oid = response.json['order_id']

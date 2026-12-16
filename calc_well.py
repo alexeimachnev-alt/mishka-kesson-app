@@ -198,7 +198,31 @@ def get_well_items(data):
     except Exception:
         pass
 
-    return items if bundle_reference else group_pipes(items)
+    return items if bundle_reference else price_heat_set(group_pipes(items))
+
+
+HEAT_SET_PRICE = 5500.0
+HEAT_KEYS = frozenset(("heat_cable", "heat_cable_kit"))
+
+
+def price_heat_set(items):
+    """Сохраняем оба складских артикула. Оплата за ввод, длина нужна для сборки."""
+    paired = HEAT_KEYS <= {it["item_key"] for it in items if it.get("qty", 0) > 0}
+    result = []
+    for item in items:
+        key = item["item_key"]
+        if key in HEAT_KEYS:
+            item = dict(item)
+            if paired:
+                cable = key == "heat_cable"
+                item.update(price=0.0 if cable else HEAT_SET_PRICE,
+                            name="Греющий кабель (входит в комплект)" if cable else
+                                 "Греющий кабель + монтажный комплект")
+            else:
+                item.update(price=PRICES[key], name="Греющий кабель" if key == "heat_cable"
+                            else "Монтажный набор для греющего кабеля")
+        result.append(item)
+    return result
 
 
 def group_pipes(items, *, keep_single=False):

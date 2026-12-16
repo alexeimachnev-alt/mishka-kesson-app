@@ -106,9 +106,33 @@ window.orderLines = function (box, id, headers, refresh) {
   };
 };
 
+// По одному комплекту на ввод. Кабель остаётся в ведомости в метрах.
+window.priceHeatSet = function (items, prices, factor = 1) {
+  const has = key => items.some(it => it.item_key === key && it.qty > 0);
+  const paired = has('heat_cable') && has('heat_cable_kit');
+  for (const it of items) {
+    const cable = it.item_key === 'heat_cable';
+    if (!cable && it.item_key !== 'heat_cable_kit') continue;
+    const single = Number(prices?.[it.item_key] ?? (cable ? 350 : 1400));
+    it.base_price = paired ? (cable ? 0 : 5500) : single;
+    it.price = Math.round(it.base_price * factor * 100) / 100;
+    it.name = paired
+      ? (cable ? 'Греющий кабель (входит в комплект)' : 'Греющий кабель + монтажный комплект')
+      : (cable ? 'Греющий кабель' : 'Монтажный набор для греющего кабеля');
+  }
+};
+
 // Встроенный калькулятор Mini App формирует массив заново при смене параметров.
 // Перед отрисовкой новой сборки объединяем трубы, сохраняя отдельное правило для троса.
 document.addEventListener('DOMContentLoaded', () => {
+  const desktop = document.getElementById('cHeatCable');
+  if (desktop) desktop.parentElement.lastChild.textContent = ' Греющий кабель + монтажный комплект (5 500 ₽ за ввод)';
+  const label = document.querySelector('#include_heat_cable + span');
+  if (label) label.textContent = 'Греющий кабель для защиты трубы + монтажный комплект — 5 500 ₽';
+  const hint = document.querySelector('#heat_cable_len_box .field-hint');
+  if (hint) hint.textContent = '5 500 ₽ за ввод. Длина кабеля входит в стоимость.';
+  const option = document.querySelector('#extraCatalogSelect option[value="heat_cable"]');
+  if (option) option.textContent = 'Греющий кабель + монтажный комплект (5 500 ₽ за ввод)';
   const depth = document.getElementById('pump_depth');
   if (!depth || typeof window.calcWell !== 'function') return;
   const render = window.recalcAndRender;
@@ -133,6 +157,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       original.set(item, item.qty);
     }
+    priceHeatSet(currentItems, window.SERVER_CONFIG?.prices);
     return render();
   };
 

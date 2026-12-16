@@ -2084,6 +2084,7 @@ const Desk = (() => {
         const key = index + ':' + it.item_key;
         if (!it.is_work && state.manualQuantities?.has(key)) it.qty = state.manualQuantities.get(key);
       });
+      priceHeatSet(items, state.config?.prices, Math.max(0, 1 + Number(resp.personal_modifier || 0) / 100));
       const total = items.reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
       const goodsSum = items.filter(it => !it.is_work && it.category !== 'delivery' && it.item_key !== 'delivery_truck_fee').reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
       const worksSum = items.filter(it => it.is_work && it.item_key !== 'work_distance_over_150km').reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);

@@ -1,5 +1,6 @@
 """Состав сметы. Клиент определяет количество, сервер — цены и номенклатуру."""
 import math
+from calc_well import HEAT_KEYS, price_heat_set
 from uuid import uuid4
 
 from calc_module import (OrderValidationError, tag_item_category, ITEM_TRANSLATIONS,
@@ -107,7 +108,7 @@ def checkout(data):
             qty = number(line.get('qty'), 'количество')
             if qty:
                 result.append(dict(ref, qty=qty))
-    return group_pipes(result, keep_single=True)
+    return price_heat_set(group_pipes(result, keep_single=True))
 
 
 def locked(order):
@@ -166,6 +167,15 @@ def change(order, data, admin):
         row = addition(order, data)
         items.append(row)
         flags.append(not is_physical_goods_item(row))
+    if row.get('item_key') in HEAT_KEYS:
+        heat = [it for it in items if it['item_key'] in HEAT_KEYS]
+        base = price_heat_set(heat)
+        for line in base:
+            line.pop('base_price', None)
+            line.pop('_modifier_applied', None)
+        priced = iter(apply_personal_modifier_to_items(base, order.get('modifier_pct'),
+                                                       order.get('category_modifiers')))
+        items = [next(priced) if it['item_key'] in HEAT_KEYS else it for it in items]
     if row.get('is_work'):
         from delivery_module import apply_works_distance_surcharge_to_items
         flags = [flag for flag, it in zip(flags, items) if it.get('item_key') != 'work_distance_over_150km']
