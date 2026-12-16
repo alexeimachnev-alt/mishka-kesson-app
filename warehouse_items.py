@@ -3,7 +3,7 @@
 
 DELIVERY_ITEM_KEY = "delivery_truck_fee"
 NON_PHYSICAL_KEYS = frozenset({DELIVERY_ITEM_KEY, "referral_wallet_bonus"})
-NON_PHYSICAL_CATEGORIES = frozenset({"delivery", "bonus"})
+NON_PHYSICAL_CATEGORIES = frozenset({"delivery", "bonus", "market"})
 
 
 def is_delivery_fee_item(item: dict) -> bool:

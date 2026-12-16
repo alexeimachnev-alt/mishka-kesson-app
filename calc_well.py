@@ -15,29 +15,21 @@ def _extend_spec(items, spec):
 
 def get_well_items(data):
     raw_depth = float(data.get("depth", 40))
-    houses_count = int(data.get("houses_count", 1))
-    distances = data.get("distances")
-    if not distances or not isinstance(distances, list):
-        d1 = float(data.get("distance", 15))
-        if houses_count == 2:
-            d2 = float(data.get("distance_2", 15))
-            distances = [d1, d2]
-        else:
-            distances = [d1]
-    else:
-        distances = [float(x) for x in distances[:houses_count]]
+    from order_lines import routes
+    distances = routes(data)
+    houses_count = len(distances)
 
     bundle_reference = bool(data.get("bundle_reference"))
     # 1. Длины: в режиме эталонной сборки — 1 м (сверка с таблицей); иначе правило округления
     if bundle_reference:
         pump_h = 1
-        rounded_dists = [1] * len(distances)
+        route_lengths = [1] * len(distances)
         total_dist_m = 1 if len(distances) == 1 else len(distances)
         total_pipe_pnd_32 = 1
     else:
         pump_h = round_length_custom(raw_depth)
-        rounded_dists = [round_length_custom(d) for d in distances]
-        total_dist_m = sum(rounded_dists)
+        route_lengths = distances
+        total_dist_m = round(sum(route_lengths), 3)
         total_pipe_pnd_32 = None
 
     selected_kesson_key = data.get("chosen_kesson", "kesson_m1")
@@ -50,7 +42,7 @@ def get_well_items(data):
         chosen_tank_key = "tank_100vt"
     chosen_pump_key = str(data.get("chosen_pump", "pump_none"))
     include_heat_cable = bool(data.get("include_heat_cable", False))
-    heat_cable_len = float(data.get("heat_cable_length", 3 * len(rounded_dists)))
+    heat_cable_len = float(data.get("heat_cable_length", 3 * len(route_lengths)))
     include_adapter_hydrants = bool(data.get("include_adapter_hydrants", False))
     sgon_32_qty = int(data.get("sgon_32_qty", 0))
 
@@ -125,14 +117,14 @@ def get_well_items(data):
         pass  # adapter — см. блок выше
 
     if total_pipe_pnd_32 is None:
-        total_pipe_pnd_32 = pump_h + total_dist_m
+        total_pipe_pnd_32 = round(pump_h + total_dist_m, 3)
     if equip_type == "kesson_vfd":
         extend_kesson_trench_pdf_order(
             items,
             total_dist_m=total_dist_m,
             total_pipe_pnd_32=total_pipe_pnd_32,
             pump_h=pump_h,
-            inlet_count=len(rounded_dists),
+            inlet_count=len(route_lengths),
         )
         _extend_spec(items, kesson_vfd_closing_lines())
         items.append(well_line(chosen_tank_key, 1, name=tank_obj["name"], price=tank_obj["price"]))
@@ -142,7 +134,7 @@ def get_well_items(data):
             total_dist_m=total_dist_m,
             total_pipe_pnd_32=total_pipe_pnd_32,
             pump_h=pump_h,
-            inlet_count=len(rounded_dists),
+            inlet_count=len(route_lengths),
         )
     elif equip_type == "adapter":
         items.extend([
@@ -176,7 +168,7 @@ def get_well_items(data):
     if include_heat_cable and heat_cable_len > 0:
         items.extend([
             {"item_key": "heat_cable", "name": "Кабель греющий саморегулирующийся (защита от замерзания)", "qty": heat_cable_len, "unit": "м", "unit_key": "unit_m", "price": PRICES["heat_cable"]},
-            {"item_key": "heat_cable_kit", "name": "Монтажный набор для греющего кабеля (обязательный комплект)", "qty": len(rounded_dists), "unit": "шт", "unit_key": "unit_pcs", "price": PRICES["heat_cable_kit"]},
+            {"item_key": "heat_cable_kit", "name": "Монтажный набор для греющего кабеля", "qty": len(route_lengths), "unit": "шт", "unit_key": "unit_pcs", "price": PRICES["heat_cable_kit"]},
         ])
 
     if equip_type != "adapter" and sgon_32_qty > 0:

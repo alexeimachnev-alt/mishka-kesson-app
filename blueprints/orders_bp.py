@@ -77,7 +77,10 @@ def api_calculate():
         data = ensure_delivery_pricing_in_data(data)
     except Exception:
         pass
-    raw_items = get_items_for_order(data)
+    try:
+        raw_items = get_items_for_order(data)
+    except OrderValidationError as exc:
+        return jsonify(status="error", message=str(exc)), 400
     uid = data.get("user_id") or data.get("chat_id") or 0
     email = str(data.get("email") or "").strip().lower()
     phone = str(data.get("phone") or "").strip()
@@ -621,149 +624,72 @@ def api_ios_toggle_item():
 
 
 @orders_bp.route("/api/admin/remove_item", methods=["POST"])
-def api_ios_remove_item():
-    try:
-        from warehouse_items import is_delivery_fee_item
-
-        data = request.json or {}
-        actor = _resolve_order_staff_actor(data)
-        if not actor or not can_manage_finances(actor.get("role")):
-            return jsonify({"status": "error", "message": "Удалять позиции и менять стоимость заказа может только администратор"}), 403
-        order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
-        item_index = data.get("item_index") if data.get("item_index") is not None else data.get("itemIndex")
-        if item_index is None:
-            return jsonify({"status": "error", "message": "item_index обязателен"}), 400
-        idx = int(item_index)
-
-        order, order_id = get_active_order(order_id)
-        if not order:
-            return jsonify({"status": "error", "message": "Заказ не найден"}), 404
-
-        raw_status = str(order.get("status", "active")).lower()
-        if raw_status in ("paid", "cancelled"):
-            return jsonify({"status": "error", "message": "Нельзя менять завершённый или отменённый заказ"}), 400
-
-        items = order.get("items") or []
-        collected = order.get("collected") or []
-        if idx < 0 or idx >= len(items):
-            return jsonify({"status": "error", "message": "Позиция не найдена"}), 404
-
-        it = items[idx]
-        if is_delivery_fee_item(it):
-            return jsonify({"status": "error", "message": "Строку доставки нельзя убрать"}), 400
-        if it.get("is_work"):
-            return jsonify({"status": "error", "message": "Работы убирают через согласование с клиентом, не со склада"}), 400
-
-        if len(collected) < len(items):
-            collected = list(collected) + [False] * (len(items) - len(collected))
-
-        del items[idx]
-        if idx < len(collected):
-            del collected[idx]
-        order["items"] = items
-        order["collected"] = collected
-
-        flags = recompute_order_composition_flags(items)
-        order.update(flags)
-        order["goods_subtotal"] = round(
-            sum(x["qty"] * x["price"] for x in items if not x.get("is_work")), 2
-        )
-        order["works_subtotal"] = round(
-            sum(x["qty"] * x["price"] for x in items if x.get("is_work")), 2
-        )
-        order["total_sum"] = round(sum(x["qty"] * x["price"] for x in items), 2)
-        persist_active_orders(order_id)
-        sync_stock_on_order_items_changed(order_id, items)
-        return jsonify({"status": "ok", "data": _serialize_order_for_ios(order_id, order, viewer_role=actor.get("role", ROLE_ADMIN))}), 200
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
-
-
 @orders_bp.route("/api/admin/update_item_qty", methods=["POST"])
 def api_admin_update_item_qty():
-    """Изменение количества позиции в активном заказе администратором с пересчётом итогов и резерва склада."""
+    data = request.get_json(silent=True) or {}
+    oid = str(data.get("order_id") or data.get("orderId") or "")
     try:
-        from warehouse_items import is_delivery_fee_item
+        idx = int(data.get("item_index", data.get("itemIndex")))
+    except (TypeError, ValueError):
+        return jsonify(status="error", message="Укажите позицию"), 400
+    qty = 0 if request.path.endswith("remove_item") else data.get("qty")
+    return _order_lines(oid, dict(data, kind="edit", index=idx, qty=qty), legacy=True)
 
-        data = request.json or {}
-        actor = _resolve_order_staff_actor(data)
-        if not actor or not can_manage_finances(actor.get("role")):
-            return jsonify({"status": "error", "message": "Менять состав и стоимость заказа может только администратор"}), 403
 
-        order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
-        item_index = data.get("item_index") if data.get("item_index") is not None else data.get("itemIndex")
-        if item_index is None:
-            return jsonify({"status": "error", "message": "item_index обязателен"}), 400
-        idx = int(item_index)
+@orders_bp.route("/api/v2/orders/<order_id>/lines", methods=["GET", "POST"])
+def api_order_lines(order_id):
+    return _order_lines(order_id, request.get_json(silent=True) or {})
 
+
+def _order_lines(order_id, data, legacy=False):
+    from order_lines import change, locked, catalog, SYSTEM
+    from warehouse_items import is_physical_goods_item
+    actor = resolve_authenticated_actor(data)
+    role = normalize_role(actor.get("role")) if actor else None
+    admin = role == ROLE_ADMIN
+    if not actor or actor.get("blocked") or not (admin or role == ROLE_FOREMAN):
+        return jsonify(status="error", message="Нет доступа"), 403
+    with get_order_lock(order_id):
+        order, oid = get_active_order(order_id)
+        if not order:
+            return jsonify(status="error", message="Заказ не найден"), 404
+        if not admin and (not foreman_assigned_to_order(order, actor) or data.get("kind") == "edit"):
+            return jsonify(status="error", message="Нет доступа"), 403
+        if request.method == "GET":
+            if locked(order):
+                return jsonify(status="ok", locked=True)
+            rows = catalog((order.get("raw_data") or {}).get("price_tier"))
+            choices = apply_personal_modifier_to_items(list(rows.values()), order.get("modifier_pct"),
+                                                        order.get("category_modifiers"))
+            existing = [dict(index=i, name=x["name"], qty=x["qty"], unit=x.get("unit"))
+                        for i,x in enumerate(order["items"]) if x.get("item_key") not in SYSTEM] if admin else []
+            return jsonify(status="ok", catalog=choices, existing=existing, revision=order.get("lines_rev", 0))
+        if not legacy and data.get("revision") != order.get("lines_rev", 0):
+            return jsonify(status="error", message="Смета изменилась. Откройте заказ заново."), 409
+        reserved = order.get("warehouse_confirmed")
+        old = order["total_sum"]
         try:
-            new_qty = round(float(data.get("qty")), 3)
-        except (TypeError, ValueError):
-            return jsonify({"status": "error", "message": "Укажите корректное количество qty"}), 400
-
-        with get_order_lock(order_id):
-            order, oid = get_active_order(order_id)
-            if not order:
-                return jsonify({"status": "error", "message": "Заказ не найден"}), 404
-
-            raw_status = str(order.get("status", "active")).lower()
-            if raw_status in ("paid", "cancelled"):
-                return jsonify({"status": "error", "message": "Нельзя менять оплаченный или отменённый заказ"}), 400
-
-            items = order.get("items") or []
-            collected = order.get("collected") or []
-            if idx < 0 or idx >= len(items):
-                return jsonify({"status": "error", "message": "Позиция не найдена"}), 404
-
-            it = items[idx]
-            if is_delivery_fee_item(it):
-                return jsonify({"status": "error", "message": "Строку доставки нельзя редактировать здесь"}), 400
-
-            old_qty = float(it.get("qty", 1))
-            item_name = str(it.get("name", "Позиция"))
-
-            if len(collected) < len(items):
-                collected = list(collected) + [False] * (len(items) - len(collected))
-
-            if new_qty <= 0:
-                if len(items) <= 1:
-                    return jsonify({"status": "error", "message": "Нельзя удалить единственную позицию заказа"}), 400
-                del items[idx]
-                if idx < len(collected):
-                    del collected[idx]
-                summary_txt = f"Удалена позиция «{item_name}» из заказа #{oid}"
-            else:
-                it["qty"] = new_qty
-                summary_txt = f"Изменено кол-во «{item_name}» в #{oid}: {old_qty:g} → {new_qty:g}"
-
-            order["items"] = items
-            order["collected"] = collected
-            flags = recompute_order_composition_flags(items)
-            order.update(flags)
-            order["goods_subtotal"] = round(
-                sum(x["qty"] * x["price"] for x in items if not x.get("is_work") and not is_delivery_fee_item(x) and str(x.get("category") or "").lower() != "bonus"),
-                2,
-            )
-            order["works_subtotal"] = round(
-                sum(x["qty"] * x["price"] for x in items if x.get("is_work")),
-                2,
-            )
-            order["total_sum"] = round(sum(x["qty"] * x["price"] for x in items), 2)
-            ACTIVE_ORDERS[oid] = order
-            persist_active_orders(oid)
-
-        sync_stock_on_order_items_changed(oid, items)
-        log_audit_event(
-            str(actor.get("email") or actor.get("id")),
-            "order_item_qty",
-            oid,
-            summary_txt,
-            old_value={"index": idx, "qty": old_qty},
-            new_value={"index": idx, "qty": new_qty, "total_sum": order["total_sum"]},
-        )
-        return jsonify({"status": "ok", "data": _serialize_order_for_ios(oid, order, viewer_role=actor.get("role", ROLE_ADMIN))}), 200
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
+            row = change(order, data, admin)
+        except OrderValidationError as exc:
+            return jsonify(status="error", message=str(exc)), 400
+        ACTIVE_ORDERS[oid] = order
+        persist_active_orders(oid)
+        if reserved and is_physical_goods_item(row):
+            sync_stock_on_order_items_changed(oid, order["items"])
+        log_audit_event(str(actor.get("email") or actor.get("id")), "order_lines", oid,
+                        f"Изменена смета #{oid}: {row['name']}", old_value={"total_sum": old},
+                        new_value={"total_sum": order["total_sum"], "qty": data.get("qty"), "price": row["price"]})
+        result = _serialize_order_for_ios(oid, order, viewer_role=role) if admin else {}
+    if TELEGRAM_ACTIVE and str(order.get("client_id") or "").isdigit():
+        try:
+            from calc_module import render_order_texts
+            _, message = render_order_texts(oid, order.get("raw_data") or {}, order["items"],
+                                            order["total_sum"], order.get("lang", "ru"),
+                                            modifier_pct=order.get("modifier_pct", 0))
+            bot.send_message(order["client_id"], "Смета обновлена\n" + message, parse_mode="HTML")
+        except Exception as exc:
+            print("[ORDER UPDATE NOTIFICATION]", exc)
+    return jsonify(status="ok", data=result)
 
 
 @orders_bp.route("/api/admin/update_order", methods=["POST"])
@@ -781,50 +707,53 @@ def api_ios_update_order():
         cancel_reason = str(data.get("cancel_reason") or data.get("cancelReason") or "").strip()
         manager_name = str(data.get("manager_name") or data.get("managerName") or actor.get("name") or "Склад МИШКА").strip()
 
-        order, order_id = get_active_order(order_id)
-        if not order:
-            return jsonify({"status": "error", "message": "Заказ не найден"}), 404
+        with get_order_lock(order_id):
+            order, order_id = get_active_order(order_id)
+            if not order:
+                return jsonify({"status": "error", "message": "Заказ не найден"}), 404
 
-        if new_status in ("paid", "cancelled") and not can_manage_finances(actor.get("role")):
-            return jsonify({"status": "error", "message": "Финансовые статусы (оплата и отмена заказа) доступны только администратору"}), 403
-        if new_status == "cancelled" and not cancel_reason:
-            return jsonify({
-                "status": "error",
-                "message": "Укажите причину отмены (обязательно)",
-            }), 400
-
-        if new_status == "completed":
-            from warehouse_items import goods_collection_complete, sync_delivery_collected_flags
-            sync_delivery_collected_flags(order)
-            if not goods_collection_complete(order):
+            if new_status in ("paid", "cancelled") and not can_manage_finances(actor.get("role")):
+                return jsonify({"status": "error", "message": "Финансовые статусы (оплата и отмена заказа) доступны только администратору"}), 403
+            if new_status == "cancelled" and not cancel_reason:
                 return jsonify({
                     "status": "error",
-                    "message": "Сначала отметьте все позиции оборудования на складе (доставка не требует галочки)",
+                    "message": "Укажите причину отмены (обязательно)",
                 }), 400
 
-        order["status"] = new_status
-        if payment_type_ios:
-            order["payment_method"] = payment_type_ios
-        if cancel_reason:
-            order["cancel_reason"] = cancel_reason
+            if new_status == "completed":
+                from warehouse_items import goods_collection_complete, sync_delivery_collected_flags
+                sync_delivery_collected_flags(order)
+                if not goods_collection_complete(order):
+                    return jsonify({
+                        "status": "error",
+                        "message": "Сначала отметьте все позиции оборудования на складе (доставка не требует галочки)",
+                    }), 400
 
-        if new_status == "completed":
-            update_sheet_status(order_id, "Собран на складе", assembler=manager_name, manager=manager_name)
-        elif new_status == "paid":
-            commit_stock_on_paid(order_id)
-            schedule_maintenance_reminder(order_id, order)
-            try:
-                from referral_wallet import credit_cashback_on_order_paid
-                credit_cashback_on_order_paid(order_id, order)
-            except Exception as cb_err:
-                print(f"[REFERRAL CASHBACK WARN] {cb_err}")
-            pay_display = payment_type or payment_type_ios or "Оплачено"
-            update_sheet_status(order_id, "Оплачен и выдан", payment_type=pay_display, payment_method=pay_display, manager=manager_name)
-        elif new_status == "cancelled":
-            release_stock_on_cancel(order_id)
-            update_sheet_status(order_id, "Отменён", cancel_reason=cancel_reason, comment=cancel_reason, manager=manager_name)
+            if new_status == "paid":
+                order["payment_status"] = "paid"
+            order["status"] = new_status
+            if payment_type_ios:
+                order["payment_method"] = payment_type_ios
+            if cancel_reason:
+                order["cancel_reason"] = cancel_reason
 
-        persist_active_orders(order_id)
+            if new_status == "completed":
+                update_sheet_status(order_id, "Собран на складе", assembler=manager_name, manager=manager_name)
+            elif new_status == "paid":
+                commit_stock_on_paid(order_id)
+                schedule_maintenance_reminder(order_id, order)
+                try:
+                    from referral_wallet import credit_cashback_on_order_paid
+                    credit_cashback_on_order_paid(order_id, order)
+                except Exception as cb_err:
+                    print(f"[REFERRAL CASHBACK WARN] {cb_err}")
+                pay_display = payment_type or payment_type_ios or "Оплачено"
+                update_sheet_status(order_id, "Оплачен и выдан", payment_type=pay_display, payment_method=pay_display, manager=manager_name)
+            elif new_status == "cancelled":
+                release_stock_on_cancel(order_id)
+                update_sheet_status(order_id, "Отменён", cancel_reason=cancel_reason, comment=cancel_reason, manager=manager_name)
+
+            persist_active_orders(order_id)
 
         client_email = str(order.get("raw_data", {}).get("email", "")).strip().lower()
         if client_email:
@@ -951,6 +880,7 @@ def handle_miniapp_order():
         # Проверяем реферальный промокод монтажника (если передан и у покупателя нет своей дилерской скидки)
         promo_code = str(data.get("promo_code") or "").strip()
         promo_meta = None
+        promo_factor = 1.0
         if promo_code:
             try:
                 from referral_wallet import validate_promo_code
@@ -969,14 +899,10 @@ def handle_miniapp_order():
                     existing_disc = get_user_discount_entry(user_id, email=str(data.get("email") or ""), phone=str(data.get("phone") or ""))
                     if not existing_disc or float(existing_disc.get("percent", 0.0)) >= 0.0:
                         promo_factor = max(0.0, 1.0 - abs(float(v_res.get("client_discount_pct", 0.0))) / 100.0)
-                        if isinstance(data.get("items"), list):
-                            for it in data["items"]:
-                                if not it.get("is_work") and str(it.get("item_key") or "") != "delivery_truck_fee":
-                                    it["price"] = round(float(it.get("price", 0)) * promo_factor, 2)
             except Exception as pr_err:
                 print(f"[PROMO APPLY WARN] {pr_err}")
 
-        order_id, admin_text, client_text, total_sum = build_order_payload(data)
+        order_id, admin_text, client_text, total_sum = build_order_payload(data, promo_factor=promo_factor)
         if actor:
             try:
                 if data.get("draft_id"):

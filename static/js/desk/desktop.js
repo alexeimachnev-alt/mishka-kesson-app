@@ -912,7 +912,7 @@ const Desk = (() => {
       <div class="card" style="padding:8px 12px; margin-bottom:16px;">
         ${items.map((it, idx) => {
           const isDeliv = it.category === 'delivery' || it.itemKey === 'delivery_truck_fee';
-          const canCheck = isWh && !it.isWork && !isDeliv && it.category !== 'bonus' && o.internalStatus === 'active';
+          const canCheck = isWh && !it.isWork && !isDeliv && !['market','bonus'].includes(it.category) && o.internalStatus === 'active';
           const canEditThis = canEditItems && !isDeliv && it.category !== 'bonus';
           return `
             <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--border);">
@@ -1124,6 +1124,12 @@ const Desk = (() => {
     }
 
     document.getElementById('drawerOrderBody').innerHTML = summaryHtml + qrPickupHtml + actionsHtml + foremanHtml + cashReportsHtml + mcEditorHtml + photosHtml + timelineHtml + itemsHtml;
+    if (isAdmin || state.role === 'foreman') {
+      orderLines(document.getElementById('drawerOrderBody'), o.id, authHeaders, async () => {
+        await loadOrders(true);
+        await openOrderDrawer(o.id);
+      });
+    }
     if (isAdmin) updateDrawerMcPreview();
   }
 
@@ -1971,8 +1977,8 @@ const Desk = (() => {
     const delivMode = document.getElementById('cDeliveryMode')?.value || 'pickup';
     const chargeDelivery = includeWorks || delivMode === 'delivery';
     const houses = Number(document.getElementById('cHouses')?.value || 1);
-    const d1 = Number(document.getElementById('cDistance')?.value || 15);
-    const d2 = Number(document.getElementById('cDistance2')?.value || 15);
+    const d1 = Number(document.getElementById('cDistance')?.value || 0);
+    const d2 = Number(document.getElementById('cDistance2')?.value || 0);
     const addr = (document.getElementById('cAddress')?.value || '').trim();
     const dTime = (document.getElementById('cDeliveryTime')?.value || '').trim();
     const partnerName = (document.getElementById('cPartnerName')?.value || state.actor?.name || 'Партнёр').trim();
@@ -2044,10 +2050,14 @@ const Desk = (() => {
     return payload;
   }
 
+  let latestCalculation = 0;
   async function calcRecalculate() {
+    const requestNumber = ++latestCalculation;
+    state.calcResult = null;
     try {
       const payload = buildCalcPayload();
       const resp = await api('/api/calculate', { method: 'POST', body: JSON.stringify(payload) });
+      if (requestNumber !== latestCalculation) return;
       let items = Array.isArray(resp.items) ? resp.items.slice() : [];
 
       // Append manually added extra warehouse items (goods mode / combined mode)
@@ -2069,13 +2079,17 @@ const Desk = (() => {
         });
       }
 
+      items.forEach((it, index) => {
+        const key = index + ':' + it.item_key;
+        if (!it.is_work && state.manualQuantities?.has(key)) it.qty = state.manualQuantities.get(key);
+      });
       const total = items.reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
       const goodsSum = items.filter(it => !it.is_work && it.category !== 'delivery' && it.item_key !== 'delivery_truck_fee').reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
       const worksSum = items.filter(it => it.is_work && it.item_key !== 'work_distance_over_150km').reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
       const over150Sum = items.filter(it => it.item_key === 'work_distance_over_150km').reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
       const delivSum = items.filter(it => it.category === 'delivery' || it.item_key === 'delivery_truck_fee').reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
 
-      state.calcResult = { ...resp, items, total };
+      state.calcResult = { ...resp, items, total, routes: JSON.stringify(payload.distances) };
       document.getElementById('cItemsBadge').textContent = `${items.length} поз.`;
       document.getElementById('cTotalSum').textContent = fmtRub(total);
       updateKpMarginPreview();
@@ -2101,6 +2115,21 @@ const Desk = (() => {
               <div class="tabular" style="font-weight:700; white-space:nowrap;">${fmtRub(it.price * it.qty)}</div>
             </div>`).join('')
         : '<div class="muted" style="padding:14px 0;">Выберите товары и/или монтажные работы для расчёта сметы</div>';
+      document.querySelectorAll('#cItemsList > div').forEach((el, i) => {
+        const row = items[i];
+        if (!row || row.is_work || row.category === 'delivery') return;
+        const input = document.createElement('input');
+        Object.assign(input, {type:'number', min:'0', step:'0.001', value:row.qty, className:'input'});
+        input.style.width = '90px';
+        input.title = 'Количество (0 — исключить из заказа)';
+        input.onchange = () => {
+          if (!input.reportValidity()) return;
+          state.manualQuantities ??= new Map();
+          state.manualQuantities.set(i + ':' + row.item_key, Number(input.value));
+          calcRecalculate();
+        };
+        el.append(input);
+      });
     } catch (e) { toast('Ошибка расчёта: ' + e.message, true); }
   }
 
@@ -2140,6 +2169,18 @@ const Desk = (() => {
 
   async function calcCreateOrder() {
     const payload = buildCalcPayload();
+    if (payload.include_goods) {
+      for (const id of ['cDistance','cDistance2'].slice(0, payload.houses_count)) {
+        const input = document.getElementById(id);
+        if (!input.value || !input.reportValidity()) {
+          input.focus();
+          return toast('Укажите расстояние для каждого дома или введите 0', true);
+        }
+      }
+      if (JSON.stringify(payload.distances) !== state.calcResult?.routes) {
+        return toast('Дождитесь пересчёта сметы', true);
+      }
+    }
     if (state.calcMode === 'works' && (!payload.works_items || !payload.works_items.length)) {
       return toast('Выберите хотя бы одну монтажную работу', true);
     }
@@ -2166,9 +2207,10 @@ const Desk = (() => {
   }
 
   function calcReset() {
+    state.manualQuantities = new Map();
     document.getElementById('cDepth').value = 40;
-    document.getElementById('cDistance').value = 15;
-    document.getElementById('cDistance2').value = 15;
+    document.getElementById('cDistance').value = '';
+    document.getElementById('cDistance2').value = '';
     document.getElementById('cHouses').value = '1';
     document.getElementById('cDist2Wrap')?.classList.add('hidden');
     document.getElementById('cHeatCable').checked = false;
@@ -2725,6 +2767,7 @@ const Desk = (() => {
   }
 
   async function applyFormParamsToCalculator(form) {
+    state.manualQuantities = new Map();
     navigate('calculator');
     if (!state.config) await initCalculator();
     const m = form.mode === 'combined' ? 'combined' : (form.mode === 'works' ? 'works' : 'materials');

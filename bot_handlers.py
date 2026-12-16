@@ -865,26 +865,28 @@ def _handle_callbacks_inner(call):
         rest_pay = data[len("setpay_"):]
         order_id, pay_type = rest_pay.rsplit("_", 1)
 
-        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
-        if not order:
-            bot.answer_callback_query(call.id, "Заказ не найден")
-            return
+        with get_order_lock(order_id):
+            order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
+            if not order:
+                bot.answer_callback_query(call.id, "Заказ не найден")
+                return
 
-        manager_name = get_admin_name(call.from_user.id)
-        pay_title = "Наличные" if pay_type == "cash" else "По счёту (Безнал)"
+            manager_name = get_admin_name(call.from_user.id)
+            pay_title = "Наличные" if pay_type == "cash" else "По счёту (Безнал)"
 
-        order["status"] = "paid"
-        order["payment_method"] = pay_title
-        order["paid_by"] = manager_name
+            order["payment_status"] = "paid"
+            order["status"] = "paid"
+            order["payment_method"] = pay_title
+            order["paid_by"] = manager_name
 
-        commit_stock_on_paid(order_id)
-        schedule_maintenance_reminder(order_id, order)
-        try:
-            from referral_wallet import credit_cashback_on_order_paid
-            credit_cashback_on_order_paid(order_id, order)
-        except Exception:
-            pass
-        persist_active_orders(order_id)
+            commit_stock_on_paid(order_id)
+            schedule_maintenance_reminder(order_id, order)
+            try:
+                from referral_wallet import credit_cashback_on_order_paid
+                credit_cashback_on_order_paid(order_id, order)
+            except Exception:
+                pass
+            persist_active_orders(order_id)
 
         _refresh_telegram_message_keyboard(call.message.chat.id, call.message.message_id, order_id, force=True)
         sync_order_telegram_keyboards(order_id, exclude_chat_id=call.message.chat.id, exclude_message_id=call.message.message_id)
@@ -1012,21 +1014,12 @@ def _handle_callbacks_inner(call):
             bot.answer_callback_query(call.id, "Позиция не найдена")
             return
 
-        removed_name = order["items"][idx]["name"]
-        del order["items"][idx]
-        del order["collected"][idx]
-
-        flags = recompute_order_composition_flags(order["items"])
-        order.update(flags)
-        order["goods_subtotal"] = round(
-            sum(it["qty"] * it["price"] for it in order["items"] if not it.get("is_work")), 2
-        )
-        order["works_subtotal"] = round(
-            sum(it["qty"] * it["price"] for it in order["items"] if it.get("is_work")), 2
-        )
-        order["total_sum"] = round(sum(it["qty"] * it["price"] for it in order["items"]), 2)
-        persist_active_orders(order_id)
-        sync_stock_on_order_items_changed(order_id, order["items"])
+        try:
+            removed_name = _change_bot_order(call.from_user.id, order_id, order,
+                                            dict(kind="edit", index=idx, qty=0))["name"]
+        except ValueError as exc:
+            bot.answer_callback_query(call.id, str(exc), show_alert=True)
+            return
         admin_text, client_text = render_order_texts(order_id, order["raw_data"], order["items"], order["total_sum"], order.get("lang", "ru"), modifier_pct=order.get("modifier_pct", 0.0))
 
         bot.answer_callback_query(call.id, f"Удалено: {removed_name}")
@@ -1072,6 +1065,20 @@ def _handle_callbacks_inner(call):
             pass
 
 
+def _change_bot_order(uid, oid, order, data):
+    from order_lines import change
+    from warehouse_items import is_physical_goods_item
+    if not is_telegram_bot_owner(uid) and _resolve_bot_user_role(uid)[0] != "admin":
+        raise ValueError("Редактирование доступно администратору")
+    with get_order_lock(oid):
+        reserved = order.get("warehouse_confirmed")
+        row = change(order, data, True)
+        persist_active_orders(oid)
+        if reserved and is_physical_goods_item(row):
+            sync_stock_on_order_items_changed(oid, order["items"])
+        return row
+
+
 def process_add_item_qty(message, order_id, catalog_idx):
     try:
         qty = float(message.text.strip().replace(",", "."))
@@ -1087,26 +1094,12 @@ def process_add_item_qty(message, order_id, catalog_idx):
         return
 
     item_template = ALL_CATALOG_ITEMS[catalog_idx]
-    new_line = tag_item_category({
-        "item_key": item_template.get("code", ""),
-        "name": f"[Добавлен] {item_template['name']}",
-        "qty": qty,
-        "unit": item_template["unit"],
-        "price": item_template["price"],
-    })
-    order["items"].append(new_line)
-    order["collected"].append(False)
-    flags = recompute_order_composition_flags(order["items"])
-    order.update(flags)
-    order["goods_subtotal"] = round(
-        sum(it["qty"] * it["price"] for it in order["items"] if not it.get("is_work")), 2
-    )
-    order["works_subtotal"] = round(
-        sum(it["qty"] * it["price"] for it in order["items"] if it.get("is_work")), 2
-    )
-    order["total_sum"] = round(sum(it["qty"] * it["price"] for it in order["items"]), 2)
-    persist_active_orders(order_id)
-    sync_stock_on_order_items_changed(order_id, order["items"])
+    try:
+        _change_bot_order(message.from_user.id, order_id, order,
+                          dict(kind="catalog", code=item_template["code"], qty=qty))
+    except ValueError as exc:
+        bot.reply_to(message, str(exc))
+        return
 
     admin_text, client_text = render_order_texts(order_id, order["raw_data"], order["items"], order["total_sum"], order.get("lang", "ru"), modifier_pct=order.get("modifier_pct", 0.0))
     kb = make_warehouse_keyboard(order_id)

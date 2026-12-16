@@ -611,6 +611,9 @@ def _resolve_inclusion_flags(data: dict) -> tuple:
 
 def get_items_for_order(data: dict):
   """Собирает позиции заказа: только товары, только работы или объединённая смета."""
+  if "items" in data and data["items"] and not data.get("force_recalc_goods"):
+    from order_lines import checkout
+    return checkout(data)
   include_goods, include_works = _resolve_inclusion_flags(data)
   merged = []
 
@@ -860,14 +863,18 @@ def render_order_texts(order_id: str, data: dict, items: list, total_sum: float,
     return admin_header, client_header
 
 
-def build_order_payload(data: dict):
+def build_order_payload(data: dict, *, promo_factor=1.0):
     try:
         from delivery_module import ensure_delivery_pricing_in_data
         data = ensure_delivery_pricing_in_data(data or {})
     except Exception:
         data = dict(data or {})
     order_id = str(uuid.uuid4())[:8]
-    raw_items = get_items_for_order(data)
+    from order_lines import checkout
+    raw_items = checkout(data)
+    for line in raw_items:
+        if not line.get("is_work"):
+            line["price"] = round(line["price"] * promo_factor, 2)
     validate_unified_order_items(raw_items)
     lang = data.get("lang", "ru")
     if lang not in MESSAGES:
@@ -950,6 +957,7 @@ def build_order_payload(data: dict):
         "works_subtotal": works_subtotal,
         "lang": lang,
         "modifier_pct": modifier_pct,
+        "category_modifiers": cat_mods,
         "raw_data": data,
         "items": items,
         "collected": initial_collected_flags_for_items(items),
