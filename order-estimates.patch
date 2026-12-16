@@ -1,0 +1,1908 @@
+diff --git a/android_client/MishkaApiService.kt b/android_client/MishkaApiService.kt
+index ac70219..0706199 100644
+--- a/android_client/MishkaApiService.kt
++++ b/android_client/MishkaApiService.kt
+@@ -11,6 +11,13 @@ import ru.mishka.kesson.data.model.*
+  * Все защищённые запросы передают заголовок `Authorization: Bearer <token>`.
+  */
+ interface MishkaApiService {
++    @GET("/api/v2/orders/{id}/lines")
++    suspend fun orderLines(@Header("Authorization") bearer: String, @Path("id") id: String): Map<String, Any>
++
++    @POST("/api/v2/orders/{id}/lines")
++    suspend fun changeOrderLine(@Header("Authorization") bearer: String, @Path("id") id: String,
++                                @Body line: Map<String, Any>): Map<String, Any>
++
+ 
+     // ---- Bootstrap & Health ----
+     @GET("/api/android/bootstrap")
+diff --git a/app.html b/app.html
+index ffd3609..6fa06bb 100644
+--- a/app.html
++++ b/app.html
+@@ -1317,6 +1317,7 @@
+     }
+ 
+   </style>
++  <script src="/static/js/order-lines.js?v=1"></script>
+ </head>
+ <body>
+ 
+@@ -1712,15 +1713,15 @@
+             </div>
+             <div>
+               <label id="lblDist1">Трасса до Дома №1 (м)</label>
+-              <input type="number" id="trench_distance" value="15" min="0" oninput="calcWell()">
+-              <div id="dist1_round_hint" class="field-hint tabular">В расчёт: 15 м</div>
++              <input type="number" id="trench_distance" placeholder="0" required step="0.001" autocomplete="off" min="0" oninput="calcWell()">
++              <div id="dist1_round_hint" class="field-hint tabular">Введите метры или 0</div>
+             </div>
+           </div>
+ 
+           <div id="house2_distance_box" style="display:none;">
+             <label id="lblDist2">Трасса до Дома №2 (м)</label>
+-            <input type="number" id="trench_distance_2" value="15" min="0" oninput="calcWell()">
+-            <div id="dist2_round_hint" class="field-hint tabular">В расчёт: 15 м (добавлены тройник и переход)</div>
++            <input type="number" id="trench_distance_2" placeholder="0" required step="0.001" autocomplete="off" min="0" oninput="calcWell()">
++            <div id="dist2_round_hint" class="field-hint tabular">Введите метры или 0 (добавлены тройник и переход)</div>
+           </div>
+ 
+           <div class="option-tile">
+@@ -2558,23 +2559,23 @@
+       isUserEdited = false;
+ 
+       const rawDepth = parseFloat(document.getElementById('pump_depth')?.value || 40) || 0;
+-      const rawDist1 = parseFloat(document.getElementById('trench_distance')?.value || 15) || 0;
++      const rawDist1 = parseFloat(document.getElementById('trench_distance')?.value || 0) || 0;
+       const housesCount = parseInt(document.getElementById('houses_count')?.value || '1', 10);
+-      const rawDist2 = (housesCount === 2) ? (parseFloat(document.getElementById('trench_distance_2')?.value || 15) || 0) : 0;
++      const rawDist2 = (housesCount === 2) ? (parseFloat(document.getElementById('trench_distance_2')?.value || 0) || 0) : 0;
+ 
+       // 1. Правило округления (<= 15 м -> 15 м; > 15 м -> вверх кратно 5)
+       const depth = roundLengthCustom(rawDepth);
+-      const dist1 = roundLengthCustom(rawDist1);
+-      const dist2 = (housesCount === 2) ? roundLengthCustom(rawDist2) : 0;
+-      const distance = dist1 + dist2;
++      const dist1 = rawDist1;
++      const dist2 = (housesCount === 2) ? rawDist2 : 0;
++      const distance = Number((dist1 + dist2).toFixed(3));
+ 
+       // Обновляем подсказки округления в UI
+       const depthHint = document.getElementById('depth_round_hint');
+       if (depthHint) depthHint.innerText = `С учётом округления: ${depth} м`;
+       const dist1Hint = document.getElementById('dist1_round_hint');
+-      if (dist1Hint) dist1Hint.innerText = `С учётом округления: ${dist1} м`;
++      if (dist1Hint) dist1Hint.innerText = !document.getElementById('trench_distance').value ? 'Введите метры или 0' : `В расчёт: ${dist1} м`;
+       const dist2Hint = document.getElementById('dist2_round_hint');
+-      if (dist2Hint) dist2Hint.innerText = `С учётом округления: ${dist2} м (суммарная трасса: ${distance} м)`;
++      if (dist2Hint) dist2Hint.innerText = !document.getElementById('trench_distance_2').value ? 'Введите метры или 0' : `В расчёт: ${dist2} м (суммарная трасса: ${distance} м)`;
+ 
+       const equip_type = document.getElementById('equip_type').value;
+       renderSchemeInfo(equip_type);
+@@ -2646,7 +2647,7 @@
+           currentItems.push({ item_key: pumpKey, name: pumpName, price: pumpPrice, qty: 1, unit: 'шт' });
+       }
+ 
+-      const totalPipePnd32 = depth + distance;
++      const totalPipePnd32 = Number((depth + distance).toFixed(3));
+       const reductQty = (housesCount === 2) ? 2 : 1;
+ 
+       if (equip_type === 'adapter') {
+@@ -2774,7 +2775,7 @@
+           });
+           currentItems.push({
+               item_key: 'heat_cable_kit',
+-              name: 'Монтажный набор для греющего кабеля (обязательный комплект)',
++              name: 'Монтажный набор для греющего кабеля',
+               price: 1400.00,
+               qty: housesCount,
+               unit: 'шт'
+@@ -2815,7 +2816,7 @@
+       recalcAndRender();
+     }
+ 
+-    function ensureMandatoryHeatCableKit() {
++    function suggestHeatCableKit() {
+       const hasHeatCable = currentItems.some(it => it.item_key === 'heat_cable' && it.qty > 0);
+       if (hasHeatCable) {
+         const housesCount = parseInt(document.getElementById('houses_count')?.value || '1', 10);
+@@ -2823,7 +2824,7 @@
+         if (!kitItem) {
+           currentItems.push({
+             item_key: 'heat_cable_kit',
+-            name: 'Монтажный набор для греющего кабеля (обязательный комплект)',
++            name: 'Монтажный набор для греющего кабеля',
+             price: 1400.00,
+             qty: housesCount,
+             unit: 'шт'
+@@ -2837,19 +2838,14 @@
+     function modifyItemQty(idx, delta) {
+       if (!currentItems[idx]) return;
+       isUserEdited = true;
+-      currentItems[idx].qty = Math.max(0, (parseFloat(currentItems[idx].qty) || 0) + delta);
++      const previous = Number(currentItems[idx].qty);
++      currentItems[idx].qty = Math.max(0, Number((previous + delta).toFixed(3)));
+       if (currentItems[idx].qty === 0) {
+-        if (currentItems[idx].item_key === 'heat_cable_kit' && currentItems.some(it => it.item_key === 'heat_cable' && it.qty > 0)) {
+-          alert('«Монтажный набор для греющего кабеля» (1 400 ₽) является обязательным при наличии греющего кабеля в смете!');
+-          currentItems[idx].qty = 1;
+-          recalcAndRender();
+-          return;
+-        }
+         if (confirm(`Удалить «${currentItems[idx].name}» из сметы?`)) {
+           currentItems.splice(idx, 1);
+-        }
++        } else currentItems[idx].qty = previous;
+       }
+-      ensureMandatoryHeatCableKit();
++
+       recalcAndRender();
+       tgHapticImpact('light');
+     }
+@@ -2859,16 +2855,12 @@
+       isUserEdited = true;
+       const parsed = parseFloat(val);
+       currentItems[idx].qty = (!isNaN(parsed) && parsed >= 0) ? parsed : 0;
+-      ensureMandatoryHeatCableKit();
++
+       recalcAndRender();
+     }
+ 
+     function removeItem(idx) {
+       if (!currentItems[idx]) return;
+-      if (currentItems[idx].item_key === 'heat_cable_kit' && currentItems.some(it => it.item_key === 'heat_cable' && it.qty > 0)) {
+-        alert('«Монтажный набор для греющего кабеля» (1 400 ₽) обязательно входит в смету при выборе греющего кабеля!');
+-        return;
+-      }
+       isUserEdited = true;
+       currentItems.splice(idx, 1);
+       recalcAndRender();
+@@ -3131,7 +3123,7 @@
+         "ppr_union_32_1": { name: "Муфта разъемная PP-R 32-1' ВР (американка)", price: 648.03, unit: "шт" },
+         "sgon_32_extruder": { name: "Сгон 32 мм (экструдерная пайка) [Дилер: По согласованию / Розн. 380 ₽]", price: 380.00, unit: "шт" },
+         "heat_cable": { name: "Кабель греющий саморегулирующийся (защита от замерзания)", price: 350.00, unit: "м" },
+-        "heat_cable_kit": { name: "Монтажный набор для греющего кабеля (обязательный комплект)", price: 1400.00, unit: "шт" },
++        "heat_cable_kit": { name: "Монтажный набор для греющего кабеля", price: 1400.00, unit: "шт" },
+         "pnd_tee_32": { name: "Тройник компрессионный ПНД 32х32х32 Unidelta", price: 645.00, unit: "шт" },
+         "pnd_reduct_32_20": { name: "Муфта ПНД редукц. 32х20 Unidelta", price: 384.00, unit: "шт" },
+         "hydrant_gdr_1900": { name: 'Гидрант незамерзающий GDR " 1900 мм Беламос', price: 5902.80, unit: "шт" },
+@@ -3189,7 +3181,7 @@
+         isUserEdited = true;
+       }
+       // 3. Если добавили греющий кабель вручную из каталога — обязательно добавляем Монтажный набор (1400 ₽)
+-      ensureMandatoryHeatCableKit();
++      if (val === 'heat_cable') suggestHeatCableKit();
+       recalcAndRender();
+     }
+ 
+@@ -3250,7 +3242,7 @@
+             <div style="display:flex; align-items:center;">
+               <div class="qty-ctrl">
+                 <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyItemQty(${idx}, -1)">−</button>
+-                <input class="qty-input tabular" type="number" min="0" step="any" value="${qtyFormatted}" oninput="setItemQtyManual(${idx}, this.value)">
++                <input class="qty-input tabular" type="number" min="0" step="any" value="${qtyFormatted}" onchange="setItemQtyManual(${idx}, this.value)">
+                 <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyItemQty(${idx}, 1)">+</button>
+               </div>
+               <span class="spec-unit-tag">${displayUnit}</span>
+@@ -3302,6 +3294,17 @@
+         }
+ 
+         const goodsOk = wantGoods && hasSelectedGoods();
++        if (goodsOk && activeTab === 'well') {
++          const count = Number(document.getElementById('houses_count').value);
++          for (const id of ['trench_distance','trench_distance_2'].slice(0, count)) {
++            const input = document.getElementById(id);
++            if (!input.value || !input.checkValidity()) {
++              alert('Укажите расстояние до каждого дома в метрах. Если трассы нет, введите 0.');
++              input.focus();
++              return;
++            }
++          }
++        }
+         const worksOk = wantWorks && hasSelectedWorks();
+         if (!goodsOk && !worksOk) {
+           alert('Добавьте позиции в смету: выберите оборудование/товары и/или монтажные работы.');
+@@ -3433,11 +3436,12 @@
+           chosen_tank: tankEl ? tankEl.value : 'tank_100vt',
+           chosen_pump: pumpEl ? pumpEl.value : 'pump_none',
+           houses_count: parseInt(document.getElementById('houses_count')?.value || '1', 10),
++          sgon_32_qty: Number(document.getElementById('sgon_32_qty')?.value || 0),
+           depth: roundLengthCustom(document.getElementById('pump_depth')?.value || 40),
+-          distance: roundLengthCustom(document.getElementById('trench_distance')?.value || 15),
++          distance: Number(document.getElementById('trench_distance')?.value || 0),
+           distances: (parseInt(document.getElementById('houses_count')?.value || '1', 10) === 2)
+-            ? [roundLengthCustom(document.getElementById('trench_distance')?.value || 15), roundLengthCustom(document.getElementById('trench_distance_2')?.value || 15)]
+-            : [roundLengthCustom(document.getElementById('trench_distance')?.value || 15)],
++            ? [Number(document.getElementById('trench_distance')?.value || 0), Number(document.getElementById('trench_distance_2')?.value || 0)]
++            : [Number(document.getElementById('trench_distance')?.value || 0)],
+           include_heat_cable: document.getElementById('include_heat_cable')?.checked || false,
+           heat_cable_length: parseFloat(document.getElementById('heat_cable_length')?.value || 3) || 3,
+           include_adapter_hydrants: document.getElementById('include_adapter_hydrants')?.checked || false,
+@@ -3657,6 +3661,7 @@
+     }
+ 
+     function resetOrder() {
++      for (const id of ['trench_distance','trench_distance_2']) document.getElementById(id).value = '';
+       document.getElementById('receipt-modal').style.display = 'none';
+       setSheetBackdrop(false);
+       setFloatingDockVisible(true);
+@@ -3708,7 +3713,7 @@
+         if (lTime) lTime.innerText = 'Желаемое время доставки:';
+         if (hint) hint.style.display = 'none';
+         toggleLogisticsFields();
+-        calcWell(true);
++        if (!isUserEdited) calcWell(true);
+       } else if (mode === 'works') {
+         if (contMat) contMat.style.display = 'none';
+         if (contWorks) contWorks.style.display = 'block';
+@@ -3730,7 +3735,7 @@
+         if (lTime) lTime.innerText = 'Дата и время выезда бригады / доставки:';
+         if (hint) hint.style.display = 'block';
+         toggleLogisticsFields();
+-        calcWell(true);
++        if (!isUserEdited) calcWell(true);
+         renderWorksList();
+         updateGrandTotal();
+       }
+@@ -4247,6 +4252,7 @@
+           return;
+         }
+         renderAdminMountingCardDetail(resp.data);
++        orderLines(document.getElementById('admMountingCardDetail'), orderId, _getAdminAuthHeaders, () => openAdminMountingCard(orderId));
+       } catch (e) {
+         box.innerHTML = `<div style="color:var(--danger);">${e.message}</div>`;
+       }
+@@ -4433,6 +4439,7 @@
+         const resp = await res.json();
+         if (res.ok && resp.status === 'ok') {
+           renderAdminMountingCardDetail(resp.data);
++          orderLines(document.getElementById('admMountingCardDetail'), orderId, _getAdminAuthHeaders, () => openAdminMountingCard(orderId));
+           tgHapticImpact('light');
+           alert('Монтажная карточка сохранена');
+         } else {
+diff --git a/blueprints/orders_bp.py b/blueprints/orders_bp.py
+index 97be615..a463353 100644
+--- a/blueprints/orders_bp.py
++++ b/blueprints/orders_bp.py
+@@ -77,7 +77,10 @@ def api_calculate():
+         data = ensure_delivery_pricing_in_data(data)
+     except Exception:
+         pass
+-    raw_items = get_items_for_order(data)
++    try:
++        raw_items = get_items_for_order(data)
++    except OrderValidationError as exc:
++        return jsonify(status="error", message=str(exc)), 400
+     uid = data.get("user_id") or data.get("chat_id") or 0
+     email = str(data.get("email") or "").strip().lower()
+     phone = str(data.get("phone") or "").strip()
+@@ -621,149 +624,72 @@ def api_ios_toggle_item():
+ 
+ 
+ @orders_bp.route("/api/admin/remove_item", methods=["POST"])
+-def api_ios_remove_item():
+-    try:
+-        from warehouse_items import is_delivery_fee_item
+-
+-        data = request.json or {}
+-        actor = _resolve_order_staff_actor(data)
+-        if not actor or not can_manage_finances(actor.get("role")):
+-            return jsonify({"status": "error", "message": "Удалять позиции и менять стоимость заказа может только администратор"}), 403
+-        order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
+-        item_index = data.get("item_index") if data.get("item_index") is not None else data.get("itemIndex")
+-        if item_index is None:
+-            return jsonify({"status": "error", "message": "item_index обязателен"}), 400
+-        idx = int(item_index)
+-
+-        order, order_id = get_active_order(order_id)
+-        if not order:
+-            return jsonify({"status": "error", "message": "Заказ не найден"}), 404
+-
+-        raw_status = str(order.get("status", "active")).lower()
+-        if raw_status in ("paid", "cancelled"):
+-            return jsonify({"status": "error", "message": "Нельзя менять завершённый или отменённый заказ"}), 400
+-
+-        items = order.get("items") or []
+-        collected = order.get("collected") or []
+-        if idx < 0 or idx >= len(items):
+-            return jsonify({"status": "error", "message": "Позиция не найдена"}), 404
+-
+-        it = items[idx]
+-        if is_delivery_fee_item(it):
+-            return jsonify({"status": "error", "message": "Строку доставки нельзя убрать"}), 400
+-        if it.get("is_work"):
+-            return jsonify({"status": "error", "message": "Работы убирают через согласование с клиентом, не со склада"}), 400
+-
+-        if len(collected) < len(items):
+-            collected = list(collected) + [False] * (len(items) - len(collected))
+-
+-        del items[idx]
+-        if idx < len(collected):
+-            del collected[idx]
+-        order["items"] = items
+-        order["collected"] = collected
+-
+-        flags = recompute_order_composition_flags(items)
+-        order.update(flags)
+-        order["goods_subtotal"] = round(
+-            sum(x["qty"] * x["price"] for x in items if not x.get("is_work")), 2
+-        )
+-        order["works_subtotal"] = round(
+-            sum(x["qty"] * x["price"] for x in items if x.get("is_work")), 2
+-        )
+-        order["total_sum"] = round(sum(x["qty"] * x["price"] for x in items), 2)
+-        persist_active_orders(order_id)
+-        sync_stock_on_order_items_changed(order_id, items)
+-        return jsonify({"status": "ok", "data": _serialize_order_for_ios(order_id, order, viewer_role=actor.get("role", ROLE_ADMIN))}), 200
+-    except Exception as e:
+-        return jsonify({"status": "error", "message": str(e)}), 500
+-
+-
+ @orders_bp.route("/api/admin/update_item_qty", methods=["POST"])
+ def api_admin_update_item_qty():
+-    """Изменение количества позиции в активном заказе администратором с пересчётом итогов и резерва склада."""
++    data = request.get_json(silent=True) or {}
++    oid = str(data.get("order_id") or data.get("orderId") or "")
+     try:
+-        from warehouse_items import is_delivery_fee_item
+-
+-        data = request.json or {}
+-        actor = _resolve_order_staff_actor(data)
+-        if not actor or not can_manage_finances(actor.get("role")):
+-            return jsonify({"status": "error", "message": "Менять состав и стоимость заказа может только администратор"}), 403
+-
+-        order_id = str(data.get("order_id") or data.get("orderId") or "").strip()
+-        item_index = data.get("item_index") if data.get("item_index") is not None else data.get("itemIndex")
+-        if item_index is None:
+-            return jsonify({"status": "error", "message": "item_index обязателен"}), 400
+-        idx = int(item_index)
+-
+-        try:
+-            new_qty = round(float(data.get("qty")), 3)
+-        except (TypeError, ValueError):
+-            return jsonify({"status": "error", "message": "Укажите корректное количество qty"}), 400
+-
+-        with get_order_lock(order_id):
+-            order, oid = get_active_order(order_id)
+-            if not order:
+-                return jsonify({"status": "error", "message": "Заказ не найден"}), 404
+-
+-            raw_status = str(order.get("status", "active")).lower()
+-            if raw_status in ("paid", "cancelled"):
+-                return jsonify({"status": "error", "message": "Нельзя менять оплаченный или отменённый заказ"}), 400
+-
+-            items = order.get("items") or []
+-            collected = order.get("collected") or []
+-            if idx < 0 or idx >= len(items):
+-                return jsonify({"status": "error", "message": "Позиция не найдена"}), 404
+-
+-            it = items[idx]
+-            if is_delivery_fee_item(it):
+-                return jsonify({"status": "error", "message": "Строку доставки нельзя редактировать здесь"}), 400
++        idx = int(data.get("item_index", data.get("itemIndex")))
++    except (TypeError, ValueError):
++        return jsonify(status="error", message="Укажите позицию"), 400
++    qty = 0 if request.path.endswith("remove_item") else data.get("qty")
++    return _order_lines(oid, dict(data, kind="edit", index=idx, qty=qty), legacy=True)
+ 
+-            old_qty = float(it.get("qty", 1))
+-            item_name = str(it.get("name", "Позиция"))
+ 
+-            if len(collected) < len(items):
+-                collected = list(collected) + [False] * (len(items) - len(collected))
++@orders_bp.route("/api/v2/orders/<order_id>/lines", methods=["GET", "POST"])
++def api_order_lines(order_id):
++    return _order_lines(order_id, request.get_json(silent=True) or {})
+ 
+-            if new_qty <= 0:
+-                if len(items) <= 1:
+-                    return jsonify({"status": "error", "message": "Нельзя удалить единственную позицию заказа"}), 400
+-                del items[idx]
+-                if idx < len(collected):
+-                    del collected[idx]
+-                summary_txt = f"Удалена позиция «{item_name}» из заказа #{oid}"
+-            else:
+-                it["qty"] = new_qty
+-                summary_txt = f"Изменено кол-во «{item_name}» в #{oid}: {old_qty:g} → {new_qty:g}"
+-
+-            order["items"] = items
+-            order["collected"] = collected
+-            flags = recompute_order_composition_flags(items)
+-            order.update(flags)
+-            order["goods_subtotal"] = round(
+-                sum(x["qty"] * x["price"] for x in items if not x.get("is_work") and not is_delivery_fee_item(x) and str(x.get("category") or "").lower() != "bonus"),
+-                2,
+-            )
+-            order["works_subtotal"] = round(
+-                sum(x["qty"] * x["price"] for x in items if x.get("is_work")),
+-                2,
+-            )
+-            order["total_sum"] = round(sum(x["qty"] * x["price"] for x in items), 2)
+-            ACTIVE_ORDERS[oid] = order
+-            persist_active_orders(oid)
+ 
+-        sync_stock_on_order_items_changed(oid, items)
+-        log_audit_event(
+-            str(actor.get("email") or actor.get("id")),
+-            "order_item_qty",
+-            oid,
+-            summary_txt,
+-            old_value={"index": idx, "qty": old_qty},
+-            new_value={"index": idx, "qty": new_qty, "total_sum": order["total_sum"]},
+-        )
+-        return jsonify({"status": "ok", "data": _serialize_order_for_ios(oid, order, viewer_role=actor.get("role", ROLE_ADMIN))}), 200
+-    except Exception as e:
+-        return jsonify({"status": "error", "message": str(e)}), 500
++def _order_lines(order_id, data, legacy=False):
++    from order_lines import change, locked, catalog, SYSTEM
++    from warehouse_items import is_physical_goods_item
++    actor = resolve_authenticated_actor(data)
++    role = normalize_role(actor.get("role")) if actor else None
++    admin = role == ROLE_ADMIN
++    if not actor or actor.get("blocked") or not (admin or role == ROLE_FOREMAN):
++        return jsonify(status="error", message="Нет доступа"), 403
++    with get_order_lock(order_id):
++        order, oid = get_active_order(order_id)
++        if not order:
++            return jsonify(status="error", message="Заказ не найден"), 404
++        if not admin and (not foreman_assigned_to_order(order, actor) or data.get("kind") == "edit"):
++            return jsonify(status="error", message="Нет доступа"), 403
++        if request.method == "GET":
++            if locked(order):
++                return jsonify(status="ok", locked=True)
++            rows = catalog((order.get("raw_data") or {}).get("price_tier"))
++            choices = apply_personal_modifier_to_items(list(rows.values()), order.get("modifier_pct"),
++                                                        order.get("category_modifiers"))
++            existing = [dict(index=i, name=x["name"], qty=x["qty"], unit=x.get("unit"))
++                        for i,x in enumerate(order["items"]) if x.get("item_key") not in SYSTEM] if admin else []
++            return jsonify(status="ok", catalog=choices, existing=existing, revision=order.get("lines_rev", 0))
++        if not legacy and data.get("revision") != order.get("lines_rev", 0):
++            return jsonify(status="error", message="Смета изменилась. Откройте заказ заново."), 409
++        reserved = order.get("warehouse_confirmed")
++        old = order["total_sum"]
++        try:
++            row = change(order, data, admin)
++        except OrderValidationError as exc:
++            return jsonify(status="error", message=str(exc)), 400
++        ACTIVE_ORDERS[oid] = order
++        persist_active_orders(oid)
++        if reserved and is_physical_goods_item(row):
++            sync_stock_on_order_items_changed(oid, order["items"])
++        log_audit_event(str(actor.get("email") or actor.get("id")), "order_lines", oid,
++                        f"Изменена смета #{oid}: {row['name']}", old_value={"total_sum": old},
++                        new_value={"total_sum": order["total_sum"], "qty": data.get("qty"), "price": row["price"]})
++        result = _serialize_order_for_ios(oid, order, viewer_role=role) if admin else {}
++    if TELEGRAM_ACTIVE and str(order.get("client_id") or "").isdigit():
++        try:
++            from calc_module import render_order_texts
++            _, message = render_order_texts(oid, order.get("raw_data") or {}, order["items"],
++                                            order["total_sum"], order.get("lang", "ru"),
++                                            modifier_pct=order.get("modifier_pct", 0))
++            bot.send_message(order["client_id"], "Смета обновлена\n" + message, parse_mode="HTML")
++        except Exception as exc:
++            print("[ORDER UPDATE NOTIFICATION]", exc)
++    return jsonify(status="ok", data=result)
+ 
+ 
+ @orders_bp.route("/api/admin/update_order", methods=["POST"])
+@@ -781,50 +707,53 @@ def api_ios_update_order():
+         cancel_reason = str(data.get("cancel_reason") or data.get("cancelReason") or "").strip()
+         manager_name = str(data.get("manager_name") or data.get("managerName") or actor.get("name") or "Склад МИШКА").strip()
+ 
+-        order, order_id = get_active_order(order_id)
+-        if not order:
+-            return jsonify({"status": "error", "message": "Заказ не найден"}), 404
+-
+-        if new_status in ("paid", "cancelled") and not can_manage_finances(actor.get("role")):
+-            return jsonify({"status": "error", "message": "Финансовые статусы (оплата и отмена заказа) доступны только администратору"}), 403
+-        if new_status == "cancelled" and not cancel_reason:
+-            return jsonify({
+-                "status": "error",
+-                "message": "Укажите причину отмены (обязательно)",
+-            }), 400
++        with get_order_lock(order_id):
++            order, order_id = get_active_order(order_id)
++            if not order:
++                return jsonify({"status": "error", "message": "Заказ не найден"}), 404
+ 
+-        if new_status == "completed":
+-            from warehouse_items import goods_collection_complete, sync_delivery_collected_flags
+-            sync_delivery_collected_flags(order)
+-            if not goods_collection_complete(order):
++            if new_status in ("paid", "cancelled") and not can_manage_finances(actor.get("role")):
++                return jsonify({"status": "error", "message": "Финансовые статусы (оплата и отмена заказа) доступны только администратору"}), 403
++            if new_status == "cancelled" and not cancel_reason:
+                 return jsonify({
+                     "status": "error",
+-                    "message": "Сначала отметьте все позиции оборудования на складе (доставка не требует галочки)",
++                    "message": "Укажите причину отмены (обязательно)",
+                 }), 400
+ 
+-        order["status"] = new_status
+-        if payment_type_ios:
+-            order["payment_method"] = payment_type_ios
+-        if cancel_reason:
+-            order["cancel_reason"] = cancel_reason
++            if new_status == "completed":
++                from warehouse_items import goods_collection_complete, sync_delivery_collected_flags
++                sync_delivery_collected_flags(order)
++                if not goods_collection_complete(order):
++                    return jsonify({
++                        "status": "error",
++                        "message": "Сначала отметьте все позиции оборудования на складе (доставка не требует галочки)",
++                    }), 400
++
++            if new_status == "paid":
++                order["payment_status"] = "paid"
++            order["status"] = new_status
++            if payment_type_ios:
++                order["payment_method"] = payment_type_ios
++            if cancel_reason:
++                order["cancel_reason"] = cancel_reason
+ 
+-        if new_status == "completed":
+-            update_sheet_status(order_id, "Собран на складе", assembler=manager_name, manager=manager_name)
+-        elif new_status == "paid":
+-            commit_stock_on_paid(order_id)
+-            schedule_maintenance_reminder(order_id, order)
+-            try:
+-                from referral_wallet import credit_cashback_on_order_paid
+-                credit_cashback_on_order_paid(order_id, order)
+-            except Exception as cb_err:
+-                print(f"[REFERRAL CASHBACK WARN] {cb_err}")
+-            pay_display = payment_type or payment_type_ios or "Оплачено"
+-            update_sheet_status(order_id, "Оплачен и выдан", payment_type=pay_display, payment_method=pay_display, manager=manager_name)
+-        elif new_status == "cancelled":
+-            release_stock_on_cancel(order_id)
+-            update_sheet_status(order_id, "Отменён", cancel_reason=cancel_reason, comment=cancel_reason, manager=manager_name)
++            if new_status == "completed":
++                update_sheet_status(order_id, "Собран на складе", assembler=manager_name, manager=manager_name)
++            elif new_status == "paid":
++                commit_stock_on_paid(order_id)
++                schedule_maintenance_reminder(order_id, order)
++                try:
++                    from referral_wallet import credit_cashback_on_order_paid
++                    credit_cashback_on_order_paid(order_id, order)
++                except Exception as cb_err:
++                    print(f"[REFERRAL CASHBACK WARN] {cb_err}")
++                pay_display = payment_type or payment_type_ios or "Оплачено"
++                update_sheet_status(order_id, "Оплачен и выдан", payment_type=pay_display, payment_method=pay_display, manager=manager_name)
++            elif new_status == "cancelled":
++                release_stock_on_cancel(order_id)
++                update_sheet_status(order_id, "Отменён", cancel_reason=cancel_reason, comment=cancel_reason, manager=manager_name)
+ 
+-        persist_active_orders(order_id)
++            persist_active_orders(order_id)
+ 
+         client_email = str(order.get("raw_data", {}).get("email", "")).strip().lower()
+         if client_email:
+@@ -951,6 +880,7 @@ def handle_miniapp_order():
+         # Проверяем реферальный промокод монтажника (если передан и у покупателя нет своей дилерской скидки)
+         promo_code = str(data.get("promo_code") or "").strip()
+         promo_meta = None
++        promo_factor = 1.0
+         if promo_code:
+             try:
+                 from referral_wallet import validate_promo_code
+@@ -969,14 +899,10 @@ def handle_miniapp_order():
+                     existing_disc = get_user_discount_entry(user_id, email=str(data.get("email") or ""), phone=str(data.get("phone") or ""))
+                     if not existing_disc or float(existing_disc.get("percent", 0.0)) >= 0.0:
+                         promo_factor = max(0.0, 1.0 - abs(float(v_res.get("client_discount_pct", 0.0))) / 100.0)
+-                        if isinstance(data.get("items"), list):
+-                            for it in data["items"]:
+-                                if not it.get("is_work") and str(it.get("item_key") or "") != "delivery_truck_fee":
+-                                    it["price"] = round(float(it.get("price", 0)) * promo_factor, 2)
+             except Exception as pr_err:
+                 print(f"[PROMO APPLY WARN] {pr_err}")
+ 
+-        order_id, admin_text, client_text, total_sum = build_order_payload(data)
++        order_id, admin_text, client_text, total_sum = build_order_payload(data, promo_factor=promo_factor)
+         if actor:
+             try:
+                 if data.get("draft_id"):
+diff --git a/bot_handlers.py b/bot_handlers.py
+index 198e3fa..5a21418 100644
+--- a/bot_handlers.py
++++ b/bot_handlers.py
+@@ -865,26 +865,28 @@ def _handle_callbacks_inner(call):
+         rest_pay = data[len("setpay_"):]
+         order_id, pay_type = rest_pay.rsplit("_", 1)
+ 
+-        order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
+-        if not order:
+-            bot.answer_callback_query(call.id, "Заказ не найден")
+-            return
++        with get_order_lock(order_id):
++            order, order_id = _get_or_recover_order(order_id, call.message if 'call' in locals() else None)
++            if not order:
++                bot.answer_callback_query(call.id, "Заказ не найден")
++                return
+ 
+-        manager_name = get_admin_name(call.from_user.id)
+-        pay_title = "Наличные" if pay_type == "cash" else "По счёту (Безнал)"
++            manager_name = get_admin_name(call.from_user.id)
++            pay_title = "Наличные" if pay_type == "cash" else "По счёту (Безнал)"
+ 
+-        order["status"] = "paid"
+-        order["payment_method"] = pay_title
+-        order["paid_by"] = manager_name
++            order["payment_status"] = "paid"
++            order["status"] = "paid"
++            order["payment_method"] = pay_title
++            order["paid_by"] = manager_name
+ 
+-        commit_stock_on_paid(order_id)
+-        schedule_maintenance_reminder(order_id, order)
+-        try:
+-            from referral_wallet import credit_cashback_on_order_paid
+-            credit_cashback_on_order_paid(order_id, order)
+-        except Exception:
+-            pass
+-        persist_active_orders(order_id)
++            commit_stock_on_paid(order_id)
++            schedule_maintenance_reminder(order_id, order)
++            try:
++                from referral_wallet import credit_cashback_on_order_paid
++                credit_cashback_on_order_paid(order_id, order)
++            except Exception:
++                pass
++            persist_active_orders(order_id)
+ 
+         _refresh_telegram_message_keyboard(call.message.chat.id, call.message.message_id, order_id, force=True)
+         sync_order_telegram_keyboards(order_id, exclude_chat_id=call.message.chat.id, exclude_message_id=call.message.message_id)
+@@ -1012,21 +1014,12 @@ def _handle_callbacks_inner(call):
+             bot.answer_callback_query(call.id, "Позиция не найдена")
+             return
+ 
+-        removed_name = order["items"][idx]["name"]
+-        del order["items"][idx]
+-        del order["collected"][idx]
+-
+-        flags = recompute_order_composition_flags(order["items"])
+-        order.update(flags)
+-        order["goods_subtotal"] = round(
+-            sum(it["qty"] * it["price"] for it in order["items"] if not it.get("is_work")), 2
+-        )
+-        order["works_subtotal"] = round(
+-            sum(it["qty"] * it["price"] for it in order["items"] if it.get("is_work")), 2
+-        )
+-        order["total_sum"] = round(sum(it["qty"] * it["price"] for it in order["items"]), 2)
+-        persist_active_orders(order_id)
+-        sync_stock_on_order_items_changed(order_id, order["items"])
++        try:
++            removed_name = _change_bot_order(call.from_user.id, order_id, order,
++                                            dict(kind="edit", index=idx, qty=0))["name"]
++        except ValueError as exc:
++            bot.answer_callback_query(call.id, str(exc), show_alert=True)
++            return
+         admin_text, client_text = render_order_texts(order_id, order["raw_data"], order["items"], order["total_sum"], order.get("lang", "ru"), modifier_pct=order.get("modifier_pct", 0.0))
+ 
+         bot.answer_callback_query(call.id, f"Удалено: {removed_name}")
+@@ -1072,6 +1065,20 @@ def _handle_callbacks_inner(call):
+             pass
+ 
+ 
++def _change_bot_order(uid, oid, order, data):
++    from order_lines import change
++    from warehouse_items import is_physical_goods_item
++    if not is_telegram_bot_owner(uid) and _resolve_bot_user_role(uid)[0] != "admin":
++        raise ValueError("Редактирование доступно администратору")
++    with get_order_lock(oid):
++        reserved = order.get("warehouse_confirmed")
++        row = change(order, data, True)
++        persist_active_orders(oid)
++        if reserved and is_physical_goods_item(row):
++            sync_stock_on_order_items_changed(oid, order["items"])
++        return row
++
++
+ def process_add_item_qty(message, order_id, catalog_idx):
+     try:
+         qty = float(message.text.strip().replace(",", "."))
+@@ -1087,26 +1094,12 @@ def process_add_item_qty(message, order_id, catalog_idx):
+         return
+ 
+     item_template = ALL_CATALOG_ITEMS[catalog_idx]
+-    new_line = tag_item_category({
+-        "item_key": item_template.get("code", ""),
+-        "name": f"[Добавлен] {item_template['name']}",
+-        "qty": qty,
+-        "unit": item_template["unit"],
+-        "price": item_template["price"],
+-    })
+-    order["items"].append(new_line)
+-    order["collected"].append(False)
+-    flags = recompute_order_composition_flags(order["items"])
+-    order.update(flags)
+-    order["goods_subtotal"] = round(
+-        sum(it["qty"] * it["price"] for it in order["items"] if not it.get("is_work")), 2
+-    )
+-    order["works_subtotal"] = round(
+-        sum(it["qty"] * it["price"] for it in order["items"] if it.get("is_work")), 2
+-    )
+-    order["total_sum"] = round(sum(it["qty"] * it["price"] for it in order["items"]), 2)
+-    persist_active_orders(order_id)
+-    sync_stock_on_order_items_changed(order_id, order["items"])
++    try:
++        _change_bot_order(message.from_user.id, order_id, order,
++                          dict(kind="catalog", code=item_template["code"], qty=qty))
++    except ValueError as exc:
++        bot.reply_to(message, str(exc))
++        return
+ 
+     admin_text, client_text = render_order_texts(order_id, order["raw_data"], order["items"], order["total_sum"], order.get("lang", "ru"), modifier_pct=order.get("modifier_pct", 0.0))
+     kb = make_warehouse_keyboard(order_id)
+diff --git a/calc_module.py b/calc_module.py
+index c9cf7d1..d36ba37 100644
+--- a/calc_module.py
++++ b/calc_module.py
+@@ -611,6 +611,9 @@ def _resolve_inclusion_flags(data: dict) -> tuple:
+ 
+ def get_items_for_order(data: dict):
+   """Собирает позиции заказа: только товары, только работы или объединённая смета."""
++  if "items" in data and data["items"] and not data.get("force_recalc_goods"):
++    from order_lines import checkout
++    return checkout(data)
+   include_goods, include_works = _resolve_inclusion_flags(data)
+   merged = []
+ 
+@@ -860,14 +863,18 @@ def render_order_texts(order_id: str, data: dict, items: list, total_sum: float,
+     return admin_header, client_header
+ 
+ 
+-def build_order_payload(data: dict):
++def build_order_payload(data: dict, *, promo_factor=1.0):
+     try:
+         from delivery_module import ensure_delivery_pricing_in_data
+         data = ensure_delivery_pricing_in_data(data or {})
+     except Exception:
+         data = dict(data or {})
+     order_id = str(uuid.uuid4())[:8]
+-    raw_items = get_items_for_order(data)
++    from order_lines import checkout
++    raw_items = checkout(data)
++    for line in raw_items:
++        if not line.get("is_work"):
++            line["price"] = round(line["price"] * promo_factor, 2)
+     validate_unified_order_items(raw_items)
+     lang = data.get("lang", "ru")
+     if lang not in MESSAGES:
+@@ -950,6 +957,7 @@ def build_order_payload(data: dict):
+         "works_subtotal": works_subtotal,
+         "lang": lang,
+         "modifier_pct": modifier_pct,
++        "category_modifiers": cat_mods,
+         "raw_data": data,
+         "items": items,
+         "collected": initial_collected_flags_for_items(items),
+diff --git a/calc_well.py b/calc_well.py
+index 6f1b58e..427d546 100644
+--- a/calc_well.py
++++ b/calc_well.py
+@@ -15,29 +15,21 @@ def _extend_spec(items, spec):
+ 
+ def get_well_items(data):
+     raw_depth = float(data.get("depth", 40))
+-    houses_count = int(data.get("houses_count", 1))
+-    distances = data.get("distances")
+-    if not distances or not isinstance(distances, list):
+-        d1 = float(data.get("distance", 15))
+-        if houses_count == 2:
+-            d2 = float(data.get("distance_2", 15))
+-            distances = [d1, d2]
+-        else:
+-            distances = [d1]
+-    else:
+-        distances = [float(x) for x in distances[:houses_count]]
++    from order_lines import routes
++    distances = routes(data)
++    houses_count = len(distances)
+ 
+     bundle_reference = bool(data.get("bundle_reference"))
+     # 1. Длины: в режиме эталонной сборки — 1 м (сверка с таблицей); иначе правило округления
+     if bundle_reference:
+         pump_h = 1
+-        rounded_dists = [1] * len(distances)
++        route_lengths = [1] * len(distances)
+         total_dist_m = 1 if len(distances) == 1 else len(distances)
+         total_pipe_pnd_32 = 1
+     else:
+         pump_h = round_length_custom(raw_depth)
+-        rounded_dists = [round_length_custom(d) for d in distances]
+-        total_dist_m = sum(rounded_dists)
++        route_lengths = distances
++        total_dist_m = round(sum(route_lengths), 3)
+         total_pipe_pnd_32 = None
+ 
+     selected_kesson_key = data.get("chosen_kesson", "kesson_m1")
+@@ -50,7 +42,7 @@ def get_well_items(data):
+         chosen_tank_key = "tank_100vt"
+     chosen_pump_key = str(data.get("chosen_pump", "pump_none"))
+     include_heat_cable = bool(data.get("include_heat_cable", False))
+-    heat_cable_len = float(data.get("heat_cable_length", 3 * len(rounded_dists)))
++    heat_cable_len = float(data.get("heat_cable_length", 3 * len(route_lengths)))
+     include_adapter_hydrants = bool(data.get("include_adapter_hydrants", False))
+     sgon_32_qty = int(data.get("sgon_32_qty", 0))
+ 
+@@ -125,14 +117,14 @@ def get_well_items(data):
+         pass  # adapter — см. блок выше
+ 
+     if total_pipe_pnd_32 is None:
+-        total_pipe_pnd_32 = pump_h + total_dist_m
++        total_pipe_pnd_32 = round(pump_h + total_dist_m, 3)
+     if equip_type == "kesson_vfd":
+         extend_kesson_trench_pdf_order(
+             items,
+             total_dist_m=total_dist_m,
+             total_pipe_pnd_32=total_pipe_pnd_32,
+             pump_h=pump_h,
+-            inlet_count=len(rounded_dists),
++            inlet_count=len(route_lengths),
+         )
+         _extend_spec(items, kesson_vfd_closing_lines())
+         items.append(well_line(chosen_tank_key, 1, name=tank_obj["name"], price=tank_obj["price"]))
+@@ -142,7 +134,7 @@ def get_well_items(data):
+             total_dist_m=total_dist_m,
+             total_pipe_pnd_32=total_pipe_pnd_32,
+             pump_h=pump_h,
+-            inlet_count=len(rounded_dists),
++            inlet_count=len(route_lengths),
+         )
+     elif equip_type == "adapter":
+         items.extend([
+@@ -176,7 +168,7 @@ def get_well_items(data):
+     if include_heat_cable and heat_cable_len > 0:
+         items.extend([
+             {"item_key": "heat_cable", "name": "Кабель греющий саморегулирующийся (защита от замерзания)", "qty": heat_cable_len, "unit": "м", "unit_key": "unit_m", "price": PRICES["heat_cable"]},
+-            {"item_key": "heat_cable_kit", "name": "Монтажный набор для греющего кабеля (обязательный комплект)", "qty": len(rounded_dists), "unit": "шт", "unit_key": "unit_pcs", "price": PRICES["heat_cable_kit"]},
++            {"item_key": "heat_cable_kit", "name": "Монтажный набор для греющего кабеля", "qty": len(route_lengths), "unit": "шт", "unit_key": "unit_pcs", "price": PRICES["heat_cable_kit"]},
+         ])
+ 
+     if equip_type != "adapter" and sgon_32_qty > 0:
+diff --git a/order_lines.py b/order_lines.py
+new file mode 100644
+index 0000000..b69162f
+--- /dev/null
++++ b/order_lines.py
+@@ -0,0 +1,188 @@
++"""Состав сметы. Клиент определяет количество, сервер — цены и номенклатуру."""
++import math
++from uuid import uuid4
++
++from calc_module import (OrderValidationError, tag_item_category, ITEM_TRANSLATIONS,
++                         recompute_order_composition_flags, _resolve_inclusion_flags,
++                         apply_personal_modifier_to_items)
++from warehouse_items import is_physical_goods_item, initial_collected_flags
++
++SYSTEM = {'delivery_truck_fee', 'referral_wallet_bonus', 'work_distance_over_150km'}
++
++
++def number(value, label, digits=3):
++    try:
++        if isinstance(value, bool):
++            raise ValueError
++        n = float(value)
++        if math.isfinite(n) and 0 <= n <= 1e9 and n == round(n, digits):
++            return n
++    except (TypeError, ValueError, OverflowError):
++        pass
++    raise OrderValidationError(f'Проверьте {label}')
++
++
++def routes(data, required=False):
++    count = data.get('houses_count', 1)
++    if str(count) not in ('1', '2'):
++        raise OrderValidationError('Укажите один или два дома')
++    count = int(count)
++    vals = data.get('distances')
++    if vals is None or vals == []:
++        vals = [data.get('distance'), data.get('distance_2')][:count]
++    if not isinstance(vals, list) or len(vals) != count:
++        raise OrderValidationError('Укажите расстояние для каждого дома')
++    return [number(v if required or v not in (None, '') else 0,
++                   f'расстояние до дома №{i+1}. Если трассы нет, введите 0')
++            for i, v in enumerate(vals)]
++
++
++def catalog(tier='dealer'):
++    from admin_config import get_full_config
++    from well_bundle_items import ITEM_NAMES, METER_KEYS
++    cfg = get_full_config()
++    rows = {}
++    def add(key, row, work=False):
++        if not key or key in SYSTEM or key == 'pump_none':
++            return
++        rows[key] = tag_item_category(dict(item_key=key, name=row['name'],
++            unit=row.get('unit') or ('м' if key in METER_KEYS else 'шт'),
++            price=float(row['price']), is_work=work))
++    for row in cfg['extra_catalog'] + cfg['custom_bundle_items']:
++        add(row['code'], row)
++    for key, price in cfg['prices'].items():
++        if key in rows:
++            rows[key]['price'] = float(price)
++        else:
++            name = ITEM_NAMES.get(key) or ITEM_TRANSLATIONS.get(key, {}).get('ru')
++            if name:
++                add(key, dict(name=name, price=price))
++    for group in ('pump_catalog', 'tank_catalog', 'kesson_models'):
++        for key, row in cfg[group].items():
++            field = 'retail_price' if tier == 'retail' else 'dealer_price'
++            add(key, dict(row, price=row.get(field, row['price'])))
++    for row in cfg['services_catalog']:
++        add(row['code'], row, True)
++    return rows
++
++
++def checkout(data):
++    from calc_well import get_well_items
++    raw = data.get('items')
++    if raw is not None and not isinstance(raw, list):
++        raise OrderValidationError('Неверный список позиций')
++    if any(not isinstance(x, dict) for x in raw or []):
++        raise OrderValidationError('Неверная позиция')
++    goods, works = _resolve_inclusion_flags(data)
++    rows = catalog(data.get('price_tier'))
++    base = []
++    if goods and data.get('mode', 'well') not in ('extras', 'septic', 'storm', 'drainage'):
++        params = dict(data, distances=routes(data, True), bundle_reference=False)
++        base = get_well_items(params)
++        for line in base:
++            rows[line['item_key']] = tag_item_category(line)
++    result = []
++    materials = base if raw is None else raw
++    services = data.get('works_items')
++    if services is None:
++        services = raw or []
++    for work, source in ((False, materials if goods else []), (True, services)):
++        if work and not works:
++            continue
++        if not isinstance(source, list):
++            raise OrderValidationError('Неверный список позиций')
++        for line in source:
++            if not isinstance(line, dict):
++                raise OrderValidationError('Неверная позиция')
++            key = line.get('item_key') or line.get('code') or line.get('itemKey')
++            if not isinstance(key, str):
++                raise OrderValidationError('Отсутствует код позиции')
++            if key in SYSTEM:
++                continue
++            ref = rows.get(key)
++            if ref is None:
++                raise OrderValidationError(f'Позиция отсутствует в каталоге: {key}')
++            if ref['is_work'] != work:
++                continue
++            qty = number(line.get('qty'), 'количество')
++            if qty:
++                result.append(dict(ref, qty=qty))
++    return result
++
++
++def locked(order):
++    total = float(order.get('total_sum') or 0)
++    return (order.get('status') in ('paid', 'cancelled') or order.get('payment_status') == 'paid'
++            or (total > 0 and float(order.get('paid_confirmed') or 0) >= total))
++
++
++def addition(order, data):
++    kind = data.get('kind')
++    qty = number(data.get('qty'), 'количество')
++    if not qty:
++        raise OrderValidationError('Количество должно быть больше нуля')
++    if kind == 'catalog' and isinstance(data.get('code'), str):
++        raw = order.get('raw_data') or {}
++        row = catalog(raw.get('price_tier')).get(data.get('code'))
++        if not row:
++            raise OrderValidationError('Позиция отсутствует в каталоге')
++        return apply_personal_modifier_to_items([dict(row, qty=qty)], order.get('modifier_pct'),
++                                                order.get('category_modifiers'))[0]
++    name = str(data.get('name') or '').strip()
++    unit = str(data.get('unit') or 'шт').strip()
++    if kind not in ('market', 'work') or not 1 <= len(name) <= 150 or not 1 <= len(unit) <= 12 or any(
++            c in name + unit for c in '<>&\r\n') or name.startswith(('[Работа]', '=', '+', '-', '@')):
++        raise OrderValidationError('Проверьте название и единицу измерения')
++    price = number(data.get('price'), 'цену', 2)
++    if not price:
++        raise OrderValidationError('Цена должна быть больше нуля')
++    return tag_item_category(dict(item_key=kind+'_'+uuid4().hex, price=price, qty=qty, unit=unit,
++        name=('[Куплено на объекте] ' if kind == 'market' else '') + name,
++        category=kind, is_work=kind == 'work',
++        provided_by='Покупка на объекте' if kind == 'market' else 'Бригада'))
++
++
++def change(order, data, admin):
++    if locked(order):
++        raise OrderValidationError('Оплаченный или отменённый заказ закрыт для изменений')
++    items = list(order['items'])
++    flags = list(order.get('collected') or [])[:len(items)]
++    flags.extend(initial_collected_flags(items)[len(flags):])
++    if data.get('kind') == 'edit':
++        idx = data.get('index')
++        if not admin or type(idx) != int or not 0 <= idx < len(items):
++            raise OrderValidationError('Нельзя изменить позицию')
++        row = items[idx]
++        if row.get('item_key') in SYSTEM or row.get('category') in ('bonus','delivery'):
++            raise OrderValidationError('Служебная строка')
++        qty = number(data.get('qty'), 'количество')
++        if qty:
++            items[idx] = dict(row, qty=qty)
++            flags[idx] = not is_physical_goods_item(row)
++        else:
++            items.pop(idx)
++            flags.pop(idx)
++    else:
++        row = addition(order, data)
++        items.append(row)
++        flags.append(not is_physical_goods_item(row))
++    if row.get('is_work'):
++        from delivery_module import apply_works_distance_surcharge_to_items
++        flags = [flag for flag, it in zip(flags, items) if it.get('item_key') != 'work_distance_over_150km']
++        items, surcharge = apply_works_distance_surcharge_to_items(items, order.get('raw_data') or order)
++        if surcharge:
++            flags.append(True)
++    normal = [it for it in items if it.get('item_key') not in SYSTEM]
++    total = round(sum(it['price'] * it['qty'] for it in items), 2)
++    if not normal or total < float(order.get('paid_confirmed') or 0):
++        raise OrderValidationError('Пустая смета или сумма меньше уже внесённой оплаты')
++    goods = sum(it['price'] * it['qty'] for it in normal if not it.get('is_work'))
++    works = sum(it['price'] * it['qty'] for it in items if it.get('is_work'))
++    order.update(items=items, collected=flags, total_sum=total, goods_subtotal=round(goods,2),
++                 works_subtotal=round(works,2), **recompute_order_composition_flags(items))
++    if row.get('is_work'):
++        order['works_agreed'] = False
++    if order.get('status') == 'completed':
++        order['status'] = 'active'
++    order['lines_rev'] = order.get('lines_rev', 0) + 1
++    return row
+diff --git a/scripts/verify_order_lines.py b/scripts/verify_order_lines.py
+new file mode 100644
+index 0000000..017cd57
+--- /dev/null
++++ b/scripts/verify_order_lines.py
+@@ -0,0 +1,93 @@
++"""Run with PYTHONPATH=. python scripts/verify_order_lines.py. No real orders or notifications."""
++from contextlib import ExitStack
++from unittest.mock import patch
++from flask import Flask
++from importlib import import_module
++api = import_module("blueprints.orders_bp")
++from calc_well import get_well_items
++from order_lines import checkout, catalog
++from stock_service import _aggregate_physical_items
++from mounting_card_excel import card_dict_from_order, build_mounting_card_xlsx_bytes
++from mounting_card_pdf import build_mounting_card_pdf_bytes
++
++pipe = "pipe_pnd_32"
++def amount(lines):
++    return sum(x['qty'] for x in lines if x['item_key'] == pipe)
++
++
++def run():
++    app = Flask(__name__)
++    app.register_blueprint(api.orders_bp)
++    app.testing = True
++    client = app.test_client()
++    with ExitStack() as stack:
++        for target in ['calc_module.sync_to_google_sheet', 'calc_module.persist_active_orders',
++                       'blueprints.orders_bp.persist_active_orders', 'blueprints.orders_bp.load_ios_users',
++                       'blueprints.orders_bp.log_audit_event', 'ios_push.send_push_to_emails',
++                       'ios_push.send_push_to_email', 'retention_worker.clear_abandoned_cart']:
++            stack.enter_context(patch(target))
++        stack.enter_context(patch.object(api, 'TELEGRAM_ACTIVE', False))
++        stack.enter_context(patch.dict(api.ACTIVE_ORDERS, {}, clear=True))
++        actor = stack.enter_context(patch.object(api, 'resolve_authenticated_actor', return_value=None))
++        reserve = stack.enter_context(patch.object(api, 'sync_stock_on_order_items_changed'))
++        for route in ['/api/miniapp_order', '/api/android/create_order']:
++            for missing in [{}, {'distance':''}, {'distance':-2}, {'houses_count':2,'distances':[0]},
++                            {'distances':[None]}, {'distance':'nan'}, {'distance':False}]:
++                assert client.post(route, json=missing).status_code == 400
++            for equip in ['adapter','kesson_vfd','kesson_ga']:
++                params = dict(equip_type=equip, depth=55, distance=0)
++                assert amount(get_well_items(params)) == 55
++                assert amount(get_well_items(dict(params, houses_count=2, distances=[0, 1.5]))) == 56.5
++                params['distance'] = 20
++                assert amount(get_well_items(params)) == 75
++                params['items'] = [{'item_key':pipe, 'qty':55, 'price':1, '_modifier_applied':True}]
++                response = client.post(route, json=params)
++                assert response.status_code == 200, response.json
++                assert amount(response.json['items']) == 55 and len(response.json['items']) == 1
++                assert response.json['total'] == 55 * catalog()[pipe]['price']
++        work = next(x for x in catalog().values() if x['is_work'])
++        assert checkout(dict(mode='works',works_items=[dict(work,price=0,qty=1)]))[0]['price'] == work['price']
++        oid = response.json['order_id']
++        order = api.ACTIVE_ORDERS[oid]
++        order.update(assigned_foreman_id='7', status='completed')
++        stack.enter_context(patch.object(api, 'get_active_order', return_value=(order,oid)))
++        url = '/api/v2/orders/'+oid+'/lines'
++        assert client.get(url).status_code == 403
++        actor.return_value = dict(id='8',role='foreman')
++        assert client.get(url).status_code == 403
++        actor.return_value = dict(id='7',role='foreman')
++        assert client.get(url).json['existing'] == []
++        def post(status=200, **kw):
++            r = client.post(url,json={'revision':order.get('lines_rev',0), **kw})
++            assert r.status_code == status, r.json
++        post(403,kind='edit',index=0,qty=0)
++        post(400,kind='work',name='Работа',price='nan',qty=1)
++        post(kind='market',name='Муфта',qty=2,price=150)
++        post(409,kind='market',name='Муфта',qty=2,price=150,revision=0)
++        post(kind='work',name='Замена',price=200,qty=1.5)
++        post(kind='catalog',code=work['item_key'],qty=1,price=1)
++        assert order['works_subtotal'] == round(300 + work['price'],2)
++        assert set(_aggregate_physical_items(order['items'])) == {pipe}
++        assert not reserve.called and order['status']=='active'
++        card = card_dict_from_order(oid,order)
++        assert card['materials'][-1]['provided_by']=='Покупка на объекте'
++        assert build_mounting_card_xlsx_bytes(card).startswith(b'PK')
++        assert build_mounting_card_pdf_bytes(card).startswith(b'%PDF')
++        order['warehouse_confirmed'] = True
++        post(kind='catalog',code=pipe,qty=2)
++        assert reserve.called
++        actor.return_value=dict(id='1',role='admin')
++        post(kind='edit',index=0,qty=10)
++        post(kind='edit',index=2,qty=0)
++        assert order['works_subtotal'] == work['price'] and amount(order['items'])==12
++        assert len(order['collected']) == len(order['items'])
++        order['status']='paid'
++        post(400,kind='catalog',code=pipe,qty=1)
++        assert client.post('/api/admin/remove_item',json=dict(order_id=oid,item_index=0)).status_code==400
++        order.update(status='active',paid_confirmed=order['total_sum'])
++        post(400,kind='edit',index=0,qty=0)
++        print('OK: checkout, permissions, manual items, stock, totals, PDF, XLSX, payment lock')
++
++
++if __name__ == '__main__':
++    run()
+diff --git a/static/js/app_bundle.js b/static/js/app_bundle.js
+index 90ae7d8..567bb3a 100644
+--- a/static/js/app_bundle.js
++++ b/static/js/app_bundle.js
+@@ -555,23 +555,23 @@ let currentOrderMode = 'materials';
+       isUserEdited = false;
+ 
+       const rawDepth = parseFloat(document.getElementById('pump_depth')?.value || 40) || 0;
+-      const rawDist1 = parseFloat(document.getElementById('trench_distance')?.value || 15) || 0;
++      const rawDist1 = parseFloat(document.getElementById('trench_distance')?.value || 0) || 0;
+       const housesCount = parseInt(document.getElementById('houses_count')?.value || '1', 10);
+-      const rawDist2 = (housesCount === 2) ? (parseFloat(document.getElementById('trench_distance_2')?.value || 15) || 0) : 0;
++      const rawDist2 = (housesCount === 2) ? (parseFloat(document.getElementById('trench_distance_2')?.value || 0) || 0) : 0;
+ 
+       // 1. Правило округления (<= 15 м -> 15 м; > 15 м -> вверх кратно 5)
+       const depth = roundLengthCustom(rawDepth);
+-      const dist1 = roundLengthCustom(rawDist1);
+-      const dist2 = (housesCount === 2) ? roundLengthCustom(rawDist2) : 0;
+-      const distance = dist1 + dist2;
++      const dist1 = rawDist1;
++      const dist2 = (housesCount === 2) ? rawDist2 : 0;
++      const distance = Number((dist1 + dist2).toFixed(3));
+ 
+       // Обновляем подсказки округления в UI
+       const depthHint = document.getElementById('depth_round_hint');
+       if (depthHint) depthHint.innerText = `С учётом округления: ${depth} м`;
+       const dist1Hint = document.getElementById('dist1_round_hint');
+-      if (dist1Hint) dist1Hint.innerText = `С учётом округления: ${dist1} м`;
++      if (dist1Hint) dist1Hint.innerText = !document.getElementById('trench_distance').value ? 'Введите метры или 0' : `В расчёт: ${dist1} м`;
+       const dist2Hint = document.getElementById('dist2_round_hint');
+-      if (dist2Hint) dist2Hint.innerText = `С учётом округления: ${dist2} м (суммарная трасса: ${distance} м)`;
++      if (dist2Hint) dist2Hint.innerText = !document.getElementById('trench_distance_2').value ? 'Введите метры или 0' : `В расчёт: ${dist2} м (суммарная трасса: ${distance} м)`;
+ 
+       const equip_type = document.getElementById('equip_type').value;
+       renderSchemeInfo(equip_type);
+@@ -643,7 +643,7 @@ let currentOrderMode = 'materials';
+           currentItems.push({ item_key: pumpKey, name: pumpName, price: pumpPrice, qty: 1, unit: 'шт' });
+       }
+ 
+-      const totalPipePnd32 = depth + distance;
++      const totalPipePnd32 = Number((depth + distance).toFixed(3));
+       const reductQty = (housesCount === 2) ? 2 : 1;
+ 
+       if (equip_type === 'adapter') {
+@@ -771,7 +771,7 @@ let currentOrderMode = 'materials';
+           });
+           currentItems.push({
+               item_key: 'heat_cable_kit',
+-              name: 'Монтажный набор для греющего кабеля (обязательный комплект)',
++              name: 'Монтажный набор для греющего кабеля',
+               price: 1400.00,
+               qty: housesCount,
+               unit: 'шт'
+@@ -812,7 +812,7 @@ let currentOrderMode = 'materials';
+       recalcAndRender();
+     }
+ 
+-    function ensureMandatoryHeatCableKit() {
++    function suggestHeatCableKit() {
+       const hasHeatCable = currentItems.some(it => it.item_key === 'heat_cable' && it.qty > 0);
+       if (hasHeatCable) {
+         const housesCount = parseInt(document.getElementById('houses_count')?.value || '1', 10);
+@@ -820,7 +820,7 @@ let currentOrderMode = 'materials';
+         if (!kitItem) {
+           currentItems.push({
+             item_key: 'heat_cable_kit',
+-            name: 'Монтажный набор для греющего кабеля (обязательный комплект)',
++            name: 'Монтажный набор для греющего кабеля',
+             price: 1400.00,
+             qty: housesCount,
+             unit: 'шт'
+@@ -834,19 +834,14 @@ let currentOrderMode = 'materials';
+     function modifyItemQty(idx, delta) {
+       if (!currentItems[idx]) return;
+       isUserEdited = true;
+-      currentItems[idx].qty = Math.max(0, (parseFloat(currentItems[idx].qty) || 0) + delta);
++      const previous = Number(currentItems[idx].qty);
++      currentItems[idx].qty = Math.max(0, Number((previous + delta).toFixed(3)));
+       if (currentItems[idx].qty === 0) {
+-        if (currentItems[idx].item_key === 'heat_cable_kit' && currentItems.some(it => it.item_key === 'heat_cable' && it.qty > 0)) {
+-          alert('«Монтажный набор для греющего кабеля» (1 400 ₽) является обязательным при наличии греющего кабеля в смете!');
+-          currentItems[idx].qty = 1;
+-          recalcAndRender();
+-          return;
+-        }
+         if (confirm(`Удалить «${currentItems[idx].name}» из сметы?`)) {
+           currentItems.splice(idx, 1);
+-        }
++        } else currentItems[idx].qty = previous;
+       }
+-      ensureMandatoryHeatCableKit();
++
+       recalcAndRender();
+       tgHapticImpact('light');
+     }
+@@ -856,16 +851,12 @@ let currentOrderMode = 'materials';
+       isUserEdited = true;
+       const parsed = parseFloat(val);
+       currentItems[idx].qty = (!isNaN(parsed) && parsed >= 0) ? parsed : 0;
+-      ensureMandatoryHeatCableKit();
++
+       recalcAndRender();
+     }
+ 
+     function removeItem(idx) {
+       if (!currentItems[idx]) return;
+-      if (currentItems[idx].item_key === 'heat_cable_kit' && currentItems.some(it => it.item_key === 'heat_cable' && it.qty > 0)) {
+-        alert('«Монтажный набор для греющего кабеля» (1 400 ₽) обязательно входит в смету при выборе греющего кабеля!');
+-        return;
+-      }
+       isUserEdited = true;
+       currentItems.splice(idx, 1);
+       recalcAndRender();
+@@ -1128,7 +1119,7 @@ let currentOrderMode = 'materials';
+         "ppr_union_32_1": { name: "Муфта разъемная PP-R 32-1' ВР (американка)", price: 648.03, unit: "шт" },
+         "sgon_32_extruder": { name: "Сгон 32 мм (экструдерная пайка) [Дилер: По согласованию / Розн. 380 ₽]", price: 380.00, unit: "шт" },
+         "heat_cable": { name: "Кабель греющий саморегулирующийся (защита от замерзания)", price: 350.00, unit: "м" },
+-        "heat_cable_kit": { name: "Монтажный набор для греющего кабеля (обязательный комплект)", price: 1400.00, unit: "шт" },
++        "heat_cable_kit": { name: "Монтажный набор для греющего кабеля", price: 1400.00, unit: "шт" },
+         "pnd_tee_32": { name: "Тройник компрессионный ПНД 32х32х32 Unidelta", price: 645.00, unit: "шт" },
+         "pnd_reduct_32_20": { name: "Муфта ПНД редукц. 32х20 Unidelta", price: 384.00, unit: "шт" },
+         "hydrant_gdr_1900": { name: 'Гидрант незамерзающий GDR " 1900 мм Беламос', price: 5902.80, unit: "шт" },
+@@ -1186,7 +1177,7 @@ let currentOrderMode = 'materials';
+         isUserEdited = true;
+       }
+       // 3. Если добавили греющий кабель вручную из каталога — обязательно добавляем Монтажный набор (1400 ₽)
+-      ensureMandatoryHeatCableKit();
++      if (val === 'heat_cable') suggestHeatCableKit();
+       recalcAndRender();
+     }
+ 
+@@ -1247,7 +1238,7 @@ let currentOrderMode = 'materials';
+             <div style="display:flex; align-items:center;">
+               <div class="qty-ctrl">
+                 <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyItemQty(${idx}, -1)">−</button>
+-                <input class="qty-input tabular" type="number" min="0" step="any" value="${qtyFormatted}" oninput="setItemQtyManual(${idx}, this.value)">
++                <input class="qty-input tabular" type="number" min="0" step="any" value="${qtyFormatted}" onchange="setItemQtyManual(${idx}, this.value)">
+                 <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyItemQty(${idx}, 1)">+</button>
+               </div>
+               <span class="spec-unit-tag">${displayUnit}</span>
+@@ -1299,6 +1290,17 @@ let currentOrderMode = 'materials';
+         }
+ 
+         const goodsOk = wantGoods && hasSelectedGoods();
++        if (goodsOk && activeTab === 'well') {
++          const count = Number(document.getElementById('houses_count').value);
++          for (const id of ['trench_distance','trench_distance_2'].slice(0, count)) {
++            const input = document.getElementById(id);
++            if (!input.value || !input.checkValidity()) {
++              alert('Укажите расстояние до каждого дома в метрах. Если трассы нет, введите 0.');
++              input.focus();
++              return;
++            }
++          }
++        }
+         const worksOk = wantWorks && hasSelectedWorks();
+         if (!goodsOk && !worksOk) {
+           alert('Добавьте позиции в смету: выберите оборудование/товары и/или монтажные работы.');
+@@ -1430,11 +1432,12 @@ let currentOrderMode = 'materials';
+           chosen_tank: tankEl ? tankEl.value : 'tank_100vt',
+           chosen_pump: pumpEl ? pumpEl.value : 'pump_none',
+           houses_count: parseInt(document.getElementById('houses_count')?.value || '1', 10),
++          sgon_32_qty: Number(document.getElementById('sgon_32_qty')?.value || 0),
+           depth: roundLengthCustom(document.getElementById('pump_depth')?.value || 40),
+-          distance: roundLengthCustom(document.getElementById('trench_distance')?.value || 15),
++          distance: Number(document.getElementById('trench_distance')?.value || 0),
+           distances: (parseInt(document.getElementById('houses_count')?.value || '1', 10) === 2)
+-            ? [roundLengthCustom(document.getElementById('trench_distance')?.value || 15), roundLengthCustom(document.getElementById('trench_distance_2')?.value || 15)]
+-            : [roundLengthCustom(document.getElementById('trench_distance')?.value || 15)],
++            ? [Number(document.getElementById('trench_distance')?.value || 0), Number(document.getElementById('trench_distance_2')?.value || 0)]
++            : [Number(document.getElementById('trench_distance')?.value || 0)],
+           include_heat_cable: document.getElementById('include_heat_cable')?.checked || false,
+           heat_cable_length: parseFloat(document.getElementById('heat_cable_length')?.value || 3) || 3,
+           include_adapter_hydrants: document.getElementById('include_adapter_hydrants')?.checked || false,
+@@ -1654,6 +1657,7 @@ let currentOrderMode = 'materials';
+     }
+ 
+     function resetOrder() {
++      for (const id of ['trench_distance','trench_distance_2']) document.getElementById(id).value = '';
+       document.getElementById('receipt-modal').style.display = 'none';
+       setSheetBackdrop(false);
+       setFloatingDockVisible(true);
+@@ -1705,7 +1709,7 @@ let currentOrderMode = 'materials';
+         if (lTime) lTime.innerText = 'Желаемое время доставки:';
+         if (hint) hint.style.display = 'none';
+         toggleLogisticsFields();
+-        calcWell(true);
++        if (!isUserEdited) calcWell(true);
+       } else if (mode === 'works') {
+         if (contMat) contMat.style.display = 'none';
+         if (contWorks) contWorks.style.display = 'block';
+@@ -1727,7 +1731,7 @@ let currentOrderMode = 'materials';
+         if (lTime) lTime.innerText = 'Дата и время выезда бригады / доставки:';
+         if (hint) hint.style.display = 'block';
+         toggleLogisticsFields();
+-        calcWell(true);
++        if (!isUserEdited) calcWell(true);
+         renderWorksList();
+         updateGrandTotal();
+       }
+@@ -2244,6 +2248,7 @@ let currentOrderMode = 'materials';
+           return;
+         }
+         renderAdminMountingCardDetail(resp.data);
++        orderLines(document.getElementById('admMountingCardDetail'), orderId, _getAdminAuthHeaders, () => openAdminMountingCard(orderId));
+       } catch (e) {
+         box.innerHTML = `<div style="color:var(--danger);">${e.message}</div>`;
+       }
+@@ -2430,6 +2435,7 @@ let currentOrderMode = 'materials';
+         const resp = await res.json();
+         if (res.ok && resp.status === 'ok') {
+           renderAdminMountingCardDetail(resp.data);
++          orderLines(document.getElementById('admMountingCardDetail'), orderId, _getAdminAuthHeaders, () => openAdminMountingCard(orderId));
+           tgHapticImpact('light');
+           alert('Монтажная карточка сохранена');
+         } else {
+diff --git a/static/js/desk/desktop.js b/static/js/desk/desktop.js
+index 622e6ea..f241dd9 100644
+--- a/static/js/desk/desktop.js
++++ b/static/js/desk/desktop.js
+@@ -912,7 +912,7 @@ const Desk = (() => {
+       <div class="card" style="padding:8px 12px; margin-bottom:16px;">
+         ${items.map((it, idx) => {
+           const isDeliv = it.category === 'delivery' || it.itemKey === 'delivery_truck_fee';
+-          const canCheck = isWh && !it.isWork && !isDeliv && it.category !== 'bonus' && o.internalStatus === 'active';
++          const canCheck = isWh && !it.isWork && !isDeliv && !['market','bonus'].includes(it.category) && o.internalStatus === 'active';
+           const canEditThis = canEditItems && !isDeliv && it.category !== 'bonus';
+           return `
+             <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 0; border-bottom:1px solid var(--border);">
+@@ -1124,6 +1124,12 @@ const Desk = (() => {
+     }
+ 
+     document.getElementById('drawerOrderBody').innerHTML = summaryHtml + qrPickupHtml + actionsHtml + foremanHtml + cashReportsHtml + mcEditorHtml + photosHtml + timelineHtml + itemsHtml;
++    if (isAdmin || state.role === 'foreman') {
++      orderLines(document.getElementById('drawerOrderBody'), o.id, authHeaders, async () => {
++        await loadOrders(true);
++        await openOrderDrawer(o.id);
++      });
++    }
+     if (isAdmin) updateDrawerMcPreview();
+   }
+ 
+@@ -1971,8 +1977,8 @@ const Desk = (() => {
+     const delivMode = document.getElementById('cDeliveryMode')?.value || 'pickup';
+     const chargeDelivery = includeWorks || delivMode === 'delivery';
+     const houses = Number(document.getElementById('cHouses')?.value || 1);
+-    const d1 = Number(document.getElementById('cDistance')?.value || 15);
+-    const d2 = Number(document.getElementById('cDistance2')?.value || 15);
++    const d1 = Number(document.getElementById('cDistance')?.value || 0);
++    const d2 = Number(document.getElementById('cDistance2')?.value || 0);
+     const addr = (document.getElementById('cAddress')?.value || '').trim();
+     const dTime = (document.getElementById('cDeliveryTime')?.value || '').trim();
+     const partnerName = (document.getElementById('cPartnerName')?.value || state.actor?.name || 'Партнёр').trim();
+@@ -2044,10 +2050,14 @@ const Desk = (() => {
+     return payload;
+   }
+ 
++  let latestCalculation = 0;
+   async function calcRecalculate() {
++    const requestNumber = ++latestCalculation;
++    state.calcResult = null;
+     try {
+       const payload = buildCalcPayload();
+       const resp = await api('/api/calculate', { method: 'POST', body: JSON.stringify(payload) });
++      if (requestNumber !== latestCalculation) return;
+       let items = Array.isArray(resp.items) ? resp.items.slice() : [];
+ 
+       // Append manually added extra warehouse items (goods mode / combined mode)
+@@ -2069,13 +2079,17 @@ const Desk = (() => {
+         });
+       }
+ 
++      items.forEach((it, index) => {
++        const key = index + ':' + it.item_key;
++        if (!it.is_work && state.manualQuantities?.has(key)) it.qty = state.manualQuantities.get(key);
++      });
+       const total = items.reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
+       const goodsSum = items.filter(it => !it.is_work && it.category !== 'delivery' && it.item_key !== 'delivery_truck_fee').reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
+       const worksSum = items.filter(it => it.is_work && it.item_key !== 'work_distance_over_150km').reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
+       const over150Sum = items.filter(it => it.item_key === 'work_distance_over_150km').reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
+       const delivSum = items.filter(it => it.category === 'delivery' || it.item_key === 'delivery_truck_fee').reduce((s, it) => s + Number(it.price || 0) * Number(it.qty || 0), 0);
+ 
+-      state.calcResult = { ...resp, items, total };
++      state.calcResult = { ...resp, items, total, routes: JSON.stringify(payload.distances) };
+       document.getElementById('cItemsBadge').textContent = `${items.length} поз.`;
+       document.getElementById('cTotalSum').textContent = fmtRub(total);
+       updateKpMarginPreview();
+@@ -2101,6 +2115,21 @@ const Desk = (() => {
+               <div class="tabular" style="font-weight:700; white-space:nowrap;">${fmtRub(it.price * it.qty)}</div>
+             </div>`).join('')
+         : '<div class="muted" style="padding:14px 0;">Выберите товары и/или монтажные работы для расчёта сметы</div>';
++      document.querySelectorAll('#cItemsList > div').forEach((el, i) => {
++        const row = items[i];
++        if (!row || row.is_work || row.category === 'delivery') return;
++        const input = document.createElement('input');
++        Object.assign(input, {type:'number', min:'0', step:'0.001', value:row.qty, className:'input'});
++        input.style.width = '90px';
++        input.title = 'Количество (0 — исключить из заказа)';
++        input.onchange = () => {
++          if (!input.reportValidity()) return;
++          state.manualQuantities ??= new Map();
++          state.manualQuantities.set(i + ':' + row.item_key, Number(input.value));
++          calcRecalculate();
++        };
++        el.append(input);
++      });
+     } catch (e) { toast('Ошибка расчёта: ' + e.message, true); }
+   }
+ 
+@@ -2140,6 +2169,18 @@ const Desk = (() => {
+ 
+   async function calcCreateOrder() {
+     const payload = buildCalcPayload();
++    if (payload.include_goods) {
++      for (const id of ['cDistance','cDistance2'].slice(0, payload.houses_count)) {
++        const input = document.getElementById(id);
++        if (!input.value || !input.reportValidity()) {
++          input.focus();
++          return toast('Укажите расстояние для каждого дома или введите 0', true);
++        }
++      }
++      if (JSON.stringify(payload.distances) !== state.calcResult?.routes) {
++        return toast('Дождитесь пересчёта сметы', true);
++      }
++    }
+     if (state.calcMode === 'works' && (!payload.works_items || !payload.works_items.length)) {
+       return toast('Выберите хотя бы одну монтажную работу', true);
+     }
+@@ -2166,9 +2207,10 @@ const Desk = (() => {
+   }
+ 
+   function calcReset() {
++    state.manualQuantities = new Map();
+     document.getElementById('cDepth').value = 40;
+-    document.getElementById('cDistance').value = 15;
+-    document.getElementById('cDistance2').value = 15;
++    document.getElementById('cDistance').value = '';
++    document.getElementById('cDistance2').value = '';
+     document.getElementById('cHouses').value = '1';
+     document.getElementById('cDist2Wrap')?.classList.add('hidden');
+     document.getElementById('cHeatCable').checked = false;
+@@ -2725,6 +2767,7 @@ const Desk = (() => {
+   }
+ 
+   async function applyFormParamsToCalculator(form) {
++    state.manualQuantities = new Map();
+     navigate('calculator');
+     if (!state.config) await initCalculator();
+     const m = form.mode === 'combined' ? 'combined' : (form.mode === 'works' ? 'works' : 'materials');
+diff --git a/static/js/order-lines.js b/static/js/order-lines.js
+new file mode 100644
+index 0000000..4ca6eac
+--- /dev/null
++++ b/static/js/order-lines.js
+@@ -0,0 +1,84 @@
++// Общий редактор для карточек сотрудника и рабочего стола.
++window.orderLines = function (box, id, headers, refresh) {
++  const panel = document.createElement('details');
++  panel.style.cssText = 'padding:14px;margin:12px 0;border:1px solid var(--border,#aaa);border-radius:14px';
++  panel.innerHTML = `<summary style="cursor:pointer;font-weight:700">Изменить смету до оплаты</summary>
++    <div role="status" style="margin-top:10px"></div>
++    <form hidden>
++      <label>Действие<select name="kind">
++        <option value="goods">Добавить товар со склада</option>
++        <option value="services">Добавить работу из прайса</option>
++        <option value="market">Добавить покупку на объекте</option>
++        <option value="work">Добавить работу вручную</option>
++      </select></label>
++      <label>Позиция<select name="code"></select></label>
++      <label>Название<input name="title" maxlength="150" required></label>
++      <label>Единица измерения<input name="unit" maxlength="12" value="шт" required></label>
++      <label>Цена за единицу, ₽<input name="price" type="number" min="0.01" step="0.01" required></label>
++      <label>Количество<input name="qty" type="number" min="0.001" step="0.001" value="1" required></label>
++      <button type="submit" class="btn btn-primary">Добавить</button>
++    </form>`;
++  box.prepend(panel);
++  const form = panel.querySelector('form'), status = panel.querySelector('[role=status]');
++  const {kind, code, title, unit, price, qty} = form.elements;
++  const save = form.querySelector('button');
++  for (const el of form.elements) el.style.cssText = 'display:block;width:100%;box-sizing:border-box;margin:5px 0 12px;padding:10px;border-radius:9px;font-size:16px';
++  save.style.background = '#176944';
++  save.style.color = 'white';
++  async function api(body) {
++    const res = await fetch('/api/v2/orders/' + encodeURIComponent(id) + '/lines', {
++      method: body ? 'POST' : 'GET', headers: headers({'Content-Type':'application/json'}),
++      body: body ? JSON.stringify(body) : undefined
++    });
++    const data = await res.json();
++    if (!res.ok) throw Error(data.message || 'Ошибка сохранения');
++    return data;
++  }
++  panel.ontoggle = async () => {
++    if (!panel.open || !form.hidden) return;
++    status.textContent = 'Загрузка…';
++    try {
++      const data = await api();
++      if (data.locked) {
++        status.textContent = 'Заказ закрыт для изменений.';
++        return;
++      }
++      if (data.existing.length) kind.add(new Option('Изменить количество или удалить', 'edit'));
++      code.onchange = () => {
++        if (kind.value === 'edit') qty.value = data.existing.find(x => x.index === Number(code.value)).qty;
++      };
++      kind.onchange = () => {
++        const manual = ['market','work'].includes(kind.value), edit = kind.value === 'edit';
++        for (const field of [title,unit,price]) field.parentElement.hidden = field.disabled = !manual;
++        code.parentElement.hidden = code.disabled = manual;
++        code.replaceChildren();
++        unit.value = kind.value === 'work' ? 'усл.' : 'шт';
++        qty.min = edit ? '0' : '0.001';
++        qty.value = 1;
++        save.textContent = edit ? 'Сохранить' : 'Добавить';
++        status.textContent = edit ? 'Для удаления укажите 0.' : kind.value === 'market' ? 'Покупка войдёт в сумму без списания со склада.' : '';
++        if (edit) {
++          for (const x of data.existing) code.add(new Option(x.name + ' · ' + x.qty + ' ' + x.unit, x.index));
++          code.onchange();
++        } else if (!manual) {
++          for (const x of data.catalog.filter(x => x.is_work === (kind.value === 'services')))
++            code.add(new Option(x.name + ' · ' + x.price + ' ₽/' + x.unit, x.item_key));
++        }
++      };
++      kind.onchange();
++      form.hidden = false;
++      form.onsubmit = async e => {
++        e.preventDefault();
++        if (save.disabled || (!Number(qty.value) && !confirm('Удалить позицию?'))) return;
++        save.disabled = true;
++        try {
++          await api({kind: ['goods','services'].includes(kind.value) ? 'catalog' : kind.value,
++            code: code.value, index: kind.value === 'edit' ? Number(code.value) : undefined,
++            name: title.value, price: price.value, unit: unit.value, qty: qty.value, revision: data.revision});
++          status.textContent = 'Смета сохранена';
++          await refresh();
++        } catch (err) { status.textContent = err.message; save.disabled = false; }
++      };
++    } catch (err) { status.textContent = err.message; }
++  };
++};
+diff --git a/templates/app.html b/templates/app.html
+index ce2ec3c..1d30236 100644
+--- a/templates/app.html
++++ b/templates/app.html
+@@ -1317,6 +1317,7 @@
+     }
+ 
+   </style>
++  <script src="/static/js/order-lines.js?v=1"></script>
+ </head>
+ <body>
+ 
+@@ -1712,15 +1713,15 @@
+             </div>
+             <div>
+               <label id="lblDist1">Трасса до Дома №1 (м)</label>
+-              <input type="number" id="trench_distance" value="15" min="0" oninput="calcWell()">
+-              <div id="dist1_round_hint" class="field-hint tabular">В расчёт: 15 м</div>
++              <input type="number" id="trench_distance" placeholder="0" required step="0.001" autocomplete="off" min="0" oninput="calcWell()">
++              <div id="dist1_round_hint" class="field-hint tabular">Введите метры или 0</div>
+             </div>
+           </div>
+ 
+           <div id="house2_distance_box" style="display:none;">
+             <label id="lblDist2">Трасса до Дома №2 (м)</label>
+-            <input type="number" id="trench_distance_2" value="15" min="0" oninput="calcWell()">
+-            <div id="dist2_round_hint" class="field-hint tabular">В расчёт: 15 м (добавлены тройник и переход)</div>
++            <input type="number" id="trench_distance_2" placeholder="0" required step="0.001" autocomplete="off" min="0" oninput="calcWell()">
++            <div id="dist2_round_hint" class="field-hint tabular">Введите метры или 0 (добавлены тройник и переход)</div>
+           </div>
+ 
+           <div class="option-tile">
+@@ -2558,23 +2559,23 @@
+       isUserEdited = false;
+ 
+       const rawDepth = parseFloat(document.getElementById('pump_depth')?.value || 40) || 0;
+-      const rawDist1 = parseFloat(document.getElementById('trench_distance')?.value || 15) || 0;
++      const rawDist1 = parseFloat(document.getElementById('trench_distance')?.value || 0) || 0;
+       const housesCount = parseInt(document.getElementById('houses_count')?.value || '1', 10);
+-      const rawDist2 = (housesCount === 2) ? (parseFloat(document.getElementById('trench_distance_2')?.value || 15) || 0) : 0;
++      const rawDist2 = (housesCount === 2) ? (parseFloat(document.getElementById('trench_distance_2')?.value || 0) || 0) : 0;
+ 
+       // 1. Правило округления (<= 15 м -> 15 м; > 15 м -> вверх кратно 5)
+       const depth = roundLengthCustom(rawDepth);
+-      const dist1 = roundLengthCustom(rawDist1);
+-      const dist2 = (housesCount === 2) ? roundLengthCustom(rawDist2) : 0;
+-      const distance = dist1 + dist2;
++      const dist1 = rawDist1;
++      const dist2 = (housesCount === 2) ? rawDist2 : 0;
++      const distance = Number((dist1 + dist2).toFixed(3));
+ 
+       // Обновляем подсказки округления в UI
+       const depthHint = document.getElementById('depth_round_hint');
+       if (depthHint) depthHint.innerText = `С учётом округления: ${depth} м`;
+       const dist1Hint = document.getElementById('dist1_round_hint');
+-      if (dist1Hint) dist1Hint.innerText = `С учётом округления: ${dist1} м`;
++      if (dist1Hint) dist1Hint.innerText = !document.getElementById('trench_distance').value ? 'Введите метры или 0' : `В расчёт: ${dist1} м`;
+       const dist2Hint = document.getElementById('dist2_round_hint');
+-      if (dist2Hint) dist2Hint.innerText = `С учётом округления: ${dist2} м (суммарная трасса: ${distance} м)`;
++      if (dist2Hint) dist2Hint.innerText = !document.getElementById('trench_distance_2').value ? 'Введите метры или 0' : `В расчёт: ${dist2} м (суммарная трасса: ${distance} м)`;
+ 
+       const equip_type = document.getElementById('equip_type').value;
+       renderSchemeInfo(equip_type);
+@@ -2646,7 +2647,7 @@
+           currentItems.push({ item_key: pumpKey, name: pumpName, price: pumpPrice, qty: 1, unit: 'шт' });
+       }
+ 
+-      const totalPipePnd32 = depth + distance;
++      const totalPipePnd32 = Number((depth + distance).toFixed(3));
+       const reductQty = (housesCount === 2) ? 2 : 1;
+ 
+       if (equip_type === 'adapter') {
+@@ -2774,7 +2775,7 @@
+           });
+           currentItems.push({
+               item_key: 'heat_cable_kit',
+-              name: 'Монтажный набор для греющего кабеля (обязательный комплект)',
++              name: 'Монтажный набор для греющего кабеля',
+               price: 1400.00,
+               qty: housesCount,
+               unit: 'шт'
+@@ -2815,7 +2816,7 @@
+       recalcAndRender();
+     }
+ 
+-    function ensureMandatoryHeatCableKit() {
++    function suggestHeatCableKit() {
+       const hasHeatCable = currentItems.some(it => it.item_key === 'heat_cable' && it.qty > 0);
+       if (hasHeatCable) {
+         const housesCount = parseInt(document.getElementById('houses_count')?.value || '1', 10);
+@@ -2823,7 +2824,7 @@
+         if (!kitItem) {
+           currentItems.push({
+             item_key: 'heat_cable_kit',
+-            name: 'Монтажный набор для греющего кабеля (обязательный комплект)',
++            name: 'Монтажный набор для греющего кабеля',
+             price: 1400.00,
+             qty: housesCount,
+             unit: 'шт'
+@@ -2837,19 +2838,14 @@
+     function modifyItemQty(idx, delta) {
+       if (!currentItems[idx]) return;
+       isUserEdited = true;
+-      currentItems[idx].qty = Math.max(0, (parseFloat(currentItems[idx].qty) || 0) + delta);
++      const previous = Number(currentItems[idx].qty);
++      currentItems[idx].qty = Math.max(0, Number((previous + delta).toFixed(3)));
+       if (currentItems[idx].qty === 0) {
+-        if (currentItems[idx].item_key === 'heat_cable_kit' && currentItems.some(it => it.item_key === 'heat_cable' && it.qty > 0)) {
+-          alert('«Монтажный набор для греющего кабеля» (1 400 ₽) является обязательным при наличии греющего кабеля в смете!');
+-          currentItems[idx].qty = 1;
+-          recalcAndRender();
+-          return;
+-        }
+         if (confirm(`Удалить «${currentItems[idx].name}» из сметы?`)) {
+           currentItems.splice(idx, 1);
+-        }
++        } else currentItems[idx].qty = previous;
+       }
+-      ensureMandatoryHeatCableKit();
++
+       recalcAndRender();
+       tgHapticImpact('light');
+     }
+@@ -2859,16 +2855,12 @@
+       isUserEdited = true;
+       const parsed = parseFloat(val);
+       currentItems[idx].qty = (!isNaN(parsed) && parsed >= 0) ? parsed : 0;
+-      ensureMandatoryHeatCableKit();
++
+       recalcAndRender();
+     }
+ 
+     function removeItem(idx) {
+       if (!currentItems[idx]) return;
+-      if (currentItems[idx].item_key === 'heat_cable_kit' && currentItems.some(it => it.item_key === 'heat_cable' && it.qty > 0)) {
+-        alert('«Монтажный набор для греющего кабеля» (1 400 ₽) обязательно входит в смету при выборе греющего кабеля!');
+-        return;
+-      }
+       isUserEdited = true;
+       currentItems.splice(idx, 1);
+       recalcAndRender();
+@@ -3131,7 +3123,7 @@
+         "ppr_union_32_1": { name: "Муфта разъемная PP-R 32-1' ВР (американка)", price: 648.03, unit: "шт" },
+         "sgon_32_extruder": { name: "Сгон 32 мм (экструдерная пайка) [Дилер: По согласованию / Розн. 380 ₽]", price: 380.00, unit: "шт" },
+         "heat_cable": { name: "Кабель греющий саморегулирующийся (защита от замерзания)", price: 350.00, unit: "м" },
+-        "heat_cable_kit": { name: "Монтажный набор для греющего кабеля (обязательный комплект)", price: 1400.00, unit: "шт" },
++        "heat_cable_kit": { name: "Монтажный набор для греющего кабеля", price: 1400.00, unit: "шт" },
+         "pnd_tee_32": { name: "Тройник компрессионный ПНД 32х32х32 Unidelta", price: 645.00, unit: "шт" },
+         "pnd_reduct_32_20": { name: "Муфта ПНД редукц. 32х20 Unidelta", price: 384.00, unit: "шт" },
+         "hydrant_gdr_1900": { name: 'Гидрант незамерзающий GDR " 1900 мм Беламос', price: 5902.80, unit: "шт" },
+@@ -3189,7 +3181,7 @@
+         isUserEdited = true;
+       }
+       // 3. Если добавили греющий кабель вручную из каталога — обязательно добавляем Монтажный набор (1400 ₽)
+-      ensureMandatoryHeatCableKit();
++      if (val === 'heat_cable') suggestHeatCableKit();
+       recalcAndRender();
+     }
+ 
+@@ -3250,7 +3242,7 @@
+             <div style="display:flex; align-items:center;">
+               <div class="qty-ctrl">
+                 <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyItemQty(${idx}, -1)">−</button>
+-                <input class="qty-input tabular" type="number" min="0" step="any" value="${qtyFormatted}" oninput="setItemQtyManual(${idx}, this.value)">
++                <input class="qty-input tabular" type="number" min="0" step="any" value="${qtyFormatted}" onchange="setItemQtyManual(${idx}, this.value)">
+                 <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyItemQty(${idx}, 1)">+</button>
+               </div>
+               <span class="spec-unit-tag">${displayUnit}</span>
+@@ -3302,6 +3294,17 @@
+         }
+ 
+         const goodsOk = wantGoods && hasSelectedGoods();
++        if (goodsOk && activeTab === 'well') {
++          const count = Number(document.getElementById('houses_count').value);
++          for (const id of ['trench_distance','trench_distance_2'].slice(0, count)) {
++            const input = document.getElementById(id);
++            if (!input.value || !input.checkValidity()) {
++              alert('Укажите расстояние до каждого дома в метрах. Если трассы нет, введите 0.');
++              input.focus();
++              return;
++            }
++          }
++        }
+         const worksOk = wantWorks && hasSelectedWorks();
+         if (!goodsOk && !worksOk) {
+           alert('Добавьте позиции в смету: выберите оборудование/товары и/или монтажные работы.');
+@@ -3433,11 +3436,12 @@
+           chosen_tank: tankEl ? tankEl.value : 'tank_100vt',
+           chosen_pump: pumpEl ? pumpEl.value : 'pump_none',
+           houses_count: parseInt(document.getElementById('houses_count')?.value || '1', 10),
++          sgon_32_qty: Number(document.getElementById('sgon_32_qty')?.value || 0),
+           depth: roundLengthCustom(document.getElementById('pump_depth')?.value || 40),
+-          distance: roundLengthCustom(document.getElementById('trench_distance')?.value || 15),
++          distance: Number(document.getElementById('trench_distance')?.value || 0),
+           distances: (parseInt(document.getElementById('houses_count')?.value || '1', 10) === 2)
+-            ? [roundLengthCustom(document.getElementById('trench_distance')?.value || 15), roundLengthCustom(document.getElementById('trench_distance_2')?.value || 15)]
+-            : [roundLengthCustom(document.getElementById('trench_distance')?.value || 15)],
++            ? [Number(document.getElementById('trench_distance')?.value || 0), Number(document.getElementById('trench_distance_2')?.value || 0)]
++            : [Number(document.getElementById('trench_distance')?.value || 0)],
+           include_heat_cable: document.getElementById('include_heat_cable')?.checked || false,
+           heat_cable_length: parseFloat(document.getElementById('heat_cable_length')?.value || 3) || 3,
+           include_adapter_hydrants: document.getElementById('include_adapter_hydrants')?.checked || false,
+@@ -3657,6 +3661,7 @@
+     }
+ 
+     function resetOrder() {
++      for (const id of ['trench_distance','trench_distance_2']) document.getElementById(id).value = '';
+       document.getElementById('receipt-modal').style.display = 'none';
+       setSheetBackdrop(false);
+       setFloatingDockVisible(true);
+@@ -3708,7 +3713,7 @@
+         if (lTime) lTime.innerText = 'Желаемое время доставки:';
+         if (hint) hint.style.display = 'none';
+         toggleLogisticsFields();
+-        calcWell(true);
++        if (!isUserEdited) calcWell(true);
+       } else if (mode === 'works') {
+         if (contMat) contMat.style.display = 'none';
+         if (contWorks) contWorks.style.display = 'block';
+@@ -3730,7 +3735,7 @@
+         if (lTime) lTime.innerText = 'Дата и время выезда бригады / доставки:';
+         if (hint) hint.style.display = 'block';
+         toggleLogisticsFields();
+-        calcWell(true);
++        if (!isUserEdited) calcWell(true);
+         renderWorksList();
+         updateGrandTotal();
+       }
+@@ -4247,6 +4252,7 @@
+           return;
+         }
+         renderAdminMountingCardDetail(resp.data);
++        orderLines(document.getElementById('admMountingCardDetail'), orderId, _getAdminAuthHeaders, () => openAdminMountingCard(orderId));
+       } catch (e) {
+         box.innerHTML = `<div style="color:var(--danger);">${e.message}</div>`;
+       }
+@@ -4433,6 +4439,7 @@
+         const resp = await res.json();
+         if (res.ok && resp.status === 'ok') {
+           renderAdminMountingCardDetail(resp.data);
++          orderLines(document.getElementById('admMountingCardDetail'), orderId, _getAdminAuthHeaders, () => openAdminMountingCard(orderId));
+           tgHapticImpact('light');
+           alert('Монтажная карточка сохранена');
+         } else {
+diff --git a/templates/desktop.html b/templates/desktop.html
+index 436e159..0ec55ec 100644
+--- a/templates/desktop.html
++++ b/templates/desktop.html
+@@ -8,6 +8,7 @@
+   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';">
+   <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';document.head.appendChild(s);"></script>
+   <link rel="stylesheet" href="/static/css/desktop.css?v={{ asset_version }}">
++  <script src="/static/js/order-lines.js?v=1"></script>
+ </head>
+ <body>
+   <div id="deskLoading" class="auth-screen">
+@@ -586,7 +587,7 @@
+                   </div>
+                   <div>
+                     <label class="field-label">Расстояние до дома (м)</label>
+-                    <input id="cDistance" class="input tabular" type="number" value="15" min="1" max="150" onchange="Desk.calcRecalculate()">
++                    <input id="cDistance" class="input tabular" type="number" placeholder="Введите метры или 0" required min="0" step="0.001" onchange="Desk.calcRecalculate()">
+                   </div>
+                 </div>
+ 
+@@ -615,7 +616,7 @@
+                   </div>
+                   <div id="cDist2Wrap" class="hidden">
+                     <label class="field-label">Расстояние до 2-го дома (м)</label>
+-                    <input id="cDistance2" class="input tabular" type="number" value="15" min="1" max="150" onchange="Desk.calcRecalculate()">
++                    <input id="cDistance2" class="input tabular" type="number" placeholder="Введите метры или 0" required min="0" step="0.001" onchange="Desk.calcRecalculate()">
+                   </div>
+                   <div>
+                     <label class="field-label">Ценовая категория</label>
+diff --git a/templates/staff.html b/templates/staff.html
+index 911e471..00257ad 100644
+--- a/templates/staff.html
++++ b/templates/staff.html
+@@ -312,6 +312,7 @@
+ 
+     .hidden { display: none !important; }
+   </style>
++  <script src="/static/js/order-lines.js?v=1"></script>
+ </head>
+ <body>
+   <header class="top-header">
+@@ -909,6 +910,7 @@
+           return;
+         }
+         renderForemanCard(dCard.data, Array.isArray(dPhotos.data) ? dPhotos.data : []);
++        orderLines(box, orderId, authHeaders, () => loadForemanOrders(orderId));
+       } catch (e) {
+         box.innerHTML = `<div style="color:var(--danger);">${esc(e.message)}</div>`;
+       }
+@@ -1143,6 +1145,7 @@
+           return;
+         }
+         renderAdminCard(dCard.data, Array.isArray(dPhotos.data) ? dPhotos.data : []);
++        orderLines(box, orderId, authHeaders, () => loadAdminWorkspace(orderId));
+       } catch (e) {
+         box.innerHTML = `<div style="color:var(--danger);">${esc(e.message)}</div>`;
+       }
+diff --git a/warehouse_items.py b/warehouse_items.py
+index 80a2f6b..3b7db07 100644
+--- a/warehouse_items.py
++++ b/warehouse_items.py
+@@ -3,7 +3,7 @@
+ 
+ DELIVERY_ITEM_KEY = "delivery_truck_fee"
+ NON_PHYSICAL_KEYS = frozenset({DELIVERY_ITEM_KEY, "referral_wallet_bonus"})
+-NON_PHYSICAL_CATEGORIES = frozenset({"delivery", "bonus"})
++NON_PHYSICAL_CATEGORIES = frozenset({"delivery", "bonus", "market"})
+ 
+ 
+ def is_delivery_fee_item(item: dict) -> bool:
