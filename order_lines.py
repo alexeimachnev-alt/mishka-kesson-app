@@ -46,7 +46,7 @@ def catalog(tier='dealer'):
         if not key or key in SYSTEM or key == 'pump_none':
             return
         rows[key] = tag_item_category(dict(item_key=key, name=row['name'],
-            unit=row.get('unit') or ('м' if key in METER_KEYS else 'шт'),
+            unit=row.get('unit') or ('м' if key in METER_KEYS or key == 'pipe_pnd_25' else 'шт'),
             price=float(row['price']), is_work=work))
     for row in cfg['extra_catalog'] + cfg['custom_bundle_items']:
         add(row['code'], row)
@@ -67,7 +67,7 @@ def catalog(tier='dealer'):
 
 
 def checkout(data):
-    from calc_well import get_well_items
+    from calc_well import get_well_items, group_pipes
     raw = data.get('items')
     if raw is not None and not isinstance(raw, list):
         raise OrderValidationError('Неверный список позиций')
@@ -107,7 +107,7 @@ def checkout(data):
             qty = number(line.get('qty'), 'количество')
             if qty:
                 result.append(dict(ref, qty=qty))
-    return result
+    return group_pipes(result, keep_single=True)
 
 
 def locked(order):

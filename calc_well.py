@@ -117,7 +117,7 @@ def get_well_items(data):
         pass  # adapter — см. блок выше
 
     if total_pipe_pnd_32 is None:
-        total_pipe_pnd_32 = round(pump_h + total_dist_m, 3)
+        total_pipe_pnd_32 = round(raw_depth + total_dist_m, 3)
     if equip_type == "kesson_vfd":
         extend_kesson_trench_pdf_order(
             items,
@@ -198,4 +198,25 @@ def get_well_items(data):
     except Exception:
         pass
 
-    return items
+    return items if bundle_reference else group_pipes(items)
+
+
+def group_pipes(items, *, keep_single=False):
+    """Одна строка на артикул трубы. Считаем в миллиметрах до округления."""
+    result, groups = [], {}
+    for item in items:
+        key = item.get("item_key", "")
+        if not key.startswith("pipe_") or item.get("is_work") or item.get("unit") not in ("м", "м.п.", "м.п", "m"):
+            result.append(item)
+            continue
+        if key not in groups:
+            groups[key] = (dict(item), [])
+            result.append(groups[key][0])
+        groups[key][1].append(round(float(item["qty"]) * 1000))
+    for row, lengths in groups.values():
+        if keep_single and len(lengths) == 1:
+            continue  # Одна итоговая строка при оформлении может быть исправлена вручную.
+        mm = sum(lengths)
+        row["pipe_length"] = mm / 1000
+        row["qty"] = ((mm + 4999) // 5000) * 5
+    return result

@@ -1,5 +1,6 @@
 """Run with PYTHONPATH=. python scripts/verify_order_lines.py. No real orders or notifications."""
 from contextlib import ExitStack
+from math import ceil
 from unittest.mock import patch
 from flask import Flask
 from importlib import import_module
@@ -37,7 +38,20 @@ def run():
             for equip in ['adapter','kesson_vfd','kesson_ga']:
                 params = dict(equip_type=equip, depth=55, distance=0)
                 assert amount(get_well_items(params)) == 55
-                assert amount(get_well_items(dict(params, houses_count=2, distances=[0, 1.5]))) == 56.5
+                assert amount(get_well_items(dict(params, houses_count=2, distances=[0, 1.5]))) == 60
+                for depth, distances, expected in [(11, [12], 25), (12, [14], 30),
+                                                    (16, [3, 6], 25), (20, [0, 0], 20),
+                                                    (12.5, [12.5], 25), (25, [0.001], 30)]:
+                    auto = get_well_items(dict(params, depth=depth, distances=distances,
+                                               houses_count=len(distances)))
+                    assert amount(auto) == expected
+                    qty = {x['item_key']: x['qty'] for x in auto}
+                    assert qty['pipe_pnd_20'] == ceil(sum(distances) / 5) * 5
+                    if equip != 'adapter':
+                        assert qty['pipe_ppr_32'] == 5
+                split = [{'item_key':pipe, 'qty':n} for n in [11,12]]
+                assert amount(checkout(dict(params,items=split))) == 25
+                assert amount(checkout(dict(params,items=split[:1]))) == 11
                 params['distance'] = 20
                 assert amount(get_well_items(params)) == 75
                 params['items'] = [{'item_key':pipe, 'qty':55, 'price':1, '_modifier_applied':True}]

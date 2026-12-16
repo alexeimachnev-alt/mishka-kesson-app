@@ -3,10 +3,11 @@
 from constants import PRICES
 
 METER_KEYS = frozenset({
-    "pipe_ppr_32", "pipe_pnd_32", "pipe_pnd_20", "rope_3mm_304", "cable_pvs_3x2_5", "heat_cable",
+    "pipe_ppr_32", "pipe_pnd_32", "pipe_pnd_25", "pipe_pnd_20", "rope_3mm_304", "cable_pvs_3x2_5", "heat_cable",
 })
 
 ITEM_NAMES = {
+    "pipe_pnd_25": "Труба ПНД 25",
     "pipe_ppr_32": "Труба полипропиленовая 32х5,4мм PN20 (цвет белый)",
     "ppr_elbow_90_32": "Отвод 90° PP-R Millennium 32мм (цвет белый)",
     "ppr_elbow_45_32": "Отвод 45° PP-R Millennium 32мм (цвет белый)",

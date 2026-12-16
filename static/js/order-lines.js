@@ -1,3 +1,26 @@
+// Суммируем исходные длины по артикулу до округления. Трос и кабель отдельно.
+window.groupPipes = function (items) {
+  const rows = [], pipes = new Map();
+  for (const item of items) {
+    const key = item.item_key;
+    if (!key?.startsWith('pipe_') || item.is_work || !['м', 'м.п.', 'м.п', 'm'].includes(item.unit)) {
+      rows.push(item);
+      continue;
+    }
+    if (!pipes.has(key)) {
+      const row = {...item};
+      pipes.set(key, {row, mm: 0});
+      rows.push(row);
+    }
+    pipes.get(key).mm += Math.round(Number(item.pipe_length ?? item.qty) * 1000);
+  }
+  for (const {row, mm} of pipes.values()) {
+    row.pipe_length = mm / 1000;
+    row.qty = Math.ceil(mm / 5000) * 5;
+  }
+  return rows;
+};
+
 // Общий редактор для карточек сотрудника и рабочего стола.
 window.orderLines = function (box, id, headers, refresh) {
   const panel = document.createElement('details');
@@ -82,3 +105,51 @@ window.orderLines = function (box, id, headers, refresh) {
     } catch (err) { status.textContent = err.message; }
   };
 };
+
+// Встроенный калькулятор Mini App формирует массив заново при смене параметров.
+// Перед отрисовкой новой сборки объединяем трубы, сохраняя отдельное правило для троса.
+document.addEventListener('DOMContentLoaded', () => {
+  const depth = document.getElementById('pump_depth');
+  if (!depth || typeof window.calcWell !== 'function') return;
+  const render = window.recalcAndRender;
+  const ropeLength = window.roundLengthCustom;
+  let lastItems;
+  const original = new WeakMap();
+
+  // Оставляем исходную глубину и в расчёте, и при отправке заказа.
+  window.roundLengthCustom = value => Number(value);
+  window.recalcAndRender = function () {
+    if (currentItems !== lastItems && !isUserEdited) {
+      const rope = currentItems.find(it => it.item_key === 'rope_3mm_304');
+      if (rope) rope.qty = ropeLength(depth.value || 40);
+      const hint = document.getElementById('depth_round_hint');
+      if (hint) hint.textContent = 'Трос: ' + ropeLength(depth.value || 40) + ' м. Труба: глубина + трассы, итог кратен 5 м';
+      currentItems = groupPipes(currentItems);
+      lastItems = currentItems;
+    }
+    for (const item of currentItems) {
+      if (item.pipe_length != null && original.has(item) && original.get(item) !== item.qty) {
+        delete item.pipe_length; // ручное изменение итогового метража
+      }
+      original.set(item, item.qty);
+    }
+    return render();
+  };
+
+  const add = window.addCatalogItem;
+  window.addCatalogItem = function () {
+    const key = document.getElementById('extraCatalogSelect')?.value;
+    if (!key?.startsWith('pipe_')) return add();
+    const existing = currentItems.find(it => it.item_key === key);
+    if (existing) existing.qty = existing.pipe_length ?? existing.qty;
+    add();
+    const row = currentItems.find(it => it.item_key === key);
+    if (row) {
+      delete row.pipe_length;
+      Object.assign(row, groupPipes([row])[0]);
+      original.set(row, row.qty);
+      render();
+    }
+  };
+  if (!isUserEdited && currentItems.length) window.calcWell();
+});

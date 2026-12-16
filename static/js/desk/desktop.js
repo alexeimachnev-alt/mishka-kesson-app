@@ -2079,6 +2079,7 @@ const Desk = (() => {
         });
       }
 
+      items = groupPipes(items);
       items.forEach((it, index) => {
         const key = index + ':' + it.item_key;
         if (!it.is_work && state.manualQuantities?.has(key)) it.qty = state.manualQuantities.get(key);
