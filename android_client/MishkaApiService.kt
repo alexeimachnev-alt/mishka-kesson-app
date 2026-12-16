@@ -11,6 +11,13 @@ import ru.mishka.kesson.data.model.*
  * Все защищённые запросы передают заголовок `Authorization: Bearer <token>`.
  */
 interface MishkaApiService {
+    @GET("/api/v2/orders/{id}/lines")
+    suspend fun orderLines(@Header("Authorization") bearer: String, @Path("id") id: String): Map<String, Any>
+
+    @POST("/api/v2/orders/{id}/lines")
+    suspend fun changeOrderLine(@Header("Authorization") bearer: String, @Path("id") id: String,
+                                @Body line: Map<String, Any>): Map<String, Any>
+
 
     // ---- Bootstrap & Health ----
     @GET("/api/android/bootstrap")

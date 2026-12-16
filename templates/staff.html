@@ -312,6 +312,7 @@
 
     .hidden { display: none !important; }
   </style>
+  <script src="/static/js/order-lines.js?v=1"></script>
 </head>
 <body>
   <header class="top-header">
@@ -909,6 +910,7 @@
           return;
         }
         renderForemanCard(dCard.data, Array.isArray(dPhotos.data) ? dPhotos.data : []);
+        orderLines(box, orderId, authHeaders, () => loadForemanOrders(orderId));
       } catch (e) {
         box.innerHTML = `<div style="color:var(--danger);">${esc(e.message)}</div>`;
       }
@@ -1143,6 +1145,7 @@
           return;
         }
         renderAdminCard(dCard.data, Array.isArray(dPhotos.data) ? dPhotos.data : []);
+        orderLines(box, orderId, authHeaders, () => loadAdminWorkspace(orderId));
       } catch (e) {
         box.innerHTML = `<div style="color:var(--danger);">${esc(e.message)}</div>`;
       }

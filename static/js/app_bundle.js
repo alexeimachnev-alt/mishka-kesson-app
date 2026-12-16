@@ -555,23 +555,23 @@ let currentOrderMode = 'materials';
       isUserEdited = false;
 
       const rawDepth = parseFloat(document.getElementById('pump_depth')?.value || 40) || 0;
-      const rawDist1 = parseFloat(document.getElementById('trench_distance')?.value || 15) || 0;
+      const rawDist1 = parseFloat(document.getElementById('trench_distance')?.value || 0) || 0;
       const housesCount = parseInt(document.getElementById('houses_count')?.value || '1', 10);
-      const rawDist2 = (housesCount === 2) ? (parseFloat(document.getElementById('trench_distance_2')?.value || 15) || 0) : 0;
+      const rawDist2 = (housesCount === 2) ? (parseFloat(document.getElementById('trench_distance_2')?.value || 0) || 0) : 0;
 
       // 1. Правило округления (<= 15 м -> 15 м; > 15 м -> вверх кратно 5)
       const depth = roundLengthCustom(rawDepth);
-      const dist1 = roundLengthCustom(rawDist1);
-      const dist2 = (housesCount === 2) ? roundLengthCustom(rawDist2) : 0;
-      const distance = dist1 + dist2;
+      const dist1 = rawDist1;
+      const dist2 = (housesCount === 2) ? rawDist2 : 0;
+      const distance = Number((dist1 + dist2).toFixed(3));
 
       // Обновляем подсказки округления в UI
       const depthHint = document.getElementById('depth_round_hint');
       if (depthHint) depthHint.innerText = `С учётом округления: ${depth} м`;
       const dist1Hint = document.getElementById('dist1_round_hint');
-      if (dist1Hint) dist1Hint.innerText = `С учётом округления: ${dist1} м`;
+      if (dist1Hint) dist1Hint.innerText = !document.getElementById('trench_distance').value ? 'Введите метры или 0' : `В расчёт: ${dist1} м`;
       const dist2Hint = document.getElementById('dist2_round_hint');
-      if (dist2Hint) dist2Hint.innerText = `С учётом округления: ${dist2} м (суммарная трасса: ${distance} м)`;
+      if (dist2Hint) dist2Hint.innerText = !document.getElementById('trench_distance_2').value ? 'Введите метры или 0' : `В расчёт: ${dist2} м (суммарная трасса: ${distance} м)`;
 
       const equip_type = document.getElementById('equip_type').value;
       renderSchemeInfo(equip_type);
@@ -643,7 +643,7 @@ let currentOrderMode = 'materials';
           currentItems.push({ item_key: pumpKey, name: pumpName, price: pumpPrice, qty: 1, unit: 'шт' });
       }
 
-      const totalPipePnd32 = depth + distance;
+      const totalPipePnd32 = Number((depth + distance).toFixed(3));
       const reductQty = (housesCount === 2) ? 2 : 1;
 
       if (equip_type === 'adapter') {
@@ -771,7 +771,7 @@ let currentOrderMode = 'materials';
           });
           currentItems.push({
               item_key: 'heat_cable_kit',
-              name: 'Монтажный набор для греющего кабеля (обязательный комплект)',
+              name: 'Монтажный набор для греющего кабеля',
               price: 1400.00,
               qty: housesCount,
               unit: 'шт'
@@ -812,7 +812,7 @@ let currentOrderMode = 'materials';
       recalcAndRender();
     }
 
-    function ensureMandatoryHeatCableKit() {
+    function suggestHeatCableKit() {
       const hasHeatCable = currentItems.some(it => it.item_key === 'heat_cable' && it.qty > 0);
       if (hasHeatCable) {
         const housesCount = parseInt(document.getElementById('houses_count')?.value || '1', 10);
@@ -820,7 +820,7 @@ let currentOrderMode = 'materials';
         if (!kitItem) {
           currentItems.push({
             item_key: 'heat_cable_kit',
-            name: 'Монтажный набор для греющего кабеля (обязательный комплект)',
+            name: 'Монтажный набор для греющего кабеля',
             price: 1400.00,
             qty: housesCount,
             unit: 'шт'
@@ -834,19 +834,14 @@ let currentOrderMode = 'materials';
     function modifyItemQty(idx, delta) {
       if (!currentItems[idx]) return;
       isUserEdited = true;
-      currentItems[idx].qty = Math.max(0, (parseFloat(currentItems[idx].qty) || 0) + delta);
+      const previous = Number(currentItems[idx].qty);
+      currentItems[idx].qty = Math.max(0, Number((previous + delta).toFixed(3)));
       if (currentItems[idx].qty === 0) {
-        if (currentItems[idx].item_key === 'heat_cable_kit' && currentItems.some(it => it.item_key === 'heat_cable' && it.qty > 0)) {
-          alert('«Монтажный набор для греющего кабеля» (1 400 ₽) является обязательным при наличии греющего кабеля в смете!');
-          currentItems[idx].qty = 1;
-          recalcAndRender();
-          return;
-        }
         if (confirm(`Удалить «${currentItems[idx].name}» из сметы?`)) {
           currentItems.splice(idx, 1);
-        }
+        } else currentItems[idx].qty = previous;
       }
-      ensureMandatoryHeatCableKit();
+
       recalcAndRender();
       tgHapticImpact('light');
     }
@@ -856,16 +851,12 @@ let currentOrderMode = 'materials';
       isUserEdited = true;
       const parsed = parseFloat(val);
       currentItems[idx].qty = (!isNaN(parsed) && parsed >= 0) ? parsed : 0;
-      ensureMandatoryHeatCableKit();
+
       recalcAndRender();
     }
 
     function removeItem(idx) {
       if (!currentItems[idx]) return;
-      if (currentItems[idx].item_key === 'heat_cable_kit' && currentItems.some(it => it.item_key === 'heat_cable' && it.qty > 0)) {
-        alert('«Монтажный набор для греющего кабеля» (1 400 ₽) обязательно входит в смету при выборе греющего кабеля!');
-        return;
-      }
       isUserEdited = true;
       currentItems.splice(idx, 1);
       recalcAndRender();
@@ -1128,7 +1119,7 @@ let currentOrderMode = 'materials';
         "ppr_union_32_1": { name: "Муфта разъемная PP-R 32-1' ВР (американка)", price: 648.03, unit: "шт" },
         "sgon_32_extruder": { name: "Сгон 32 мм (экструдерная пайка) [Дилер: По согласованию / Розн. 380 ₽]", price: 380.00, unit: "шт" },
         "heat_cable": { name: "Кабель греющий саморегулирующийся (защита от замерзания)", price: 350.00, unit: "м" },
-        "heat_cable_kit": { name: "Монтажный набор для греющего кабеля (обязательный комплект)", price: 1400.00, unit: "шт" },
+        "heat_cable_kit": { name: "Монтажный набор для греющего кабеля", price: 1400.00, unit: "шт" },
         "pnd_tee_32": { name: "Тройник компрессионный ПНД 32х32х32 Unidelta", price: 645.00, unit: "шт" },
         "pnd_reduct_32_20": { name: "Муфта ПНД редукц. 32х20 Unidelta", price: 384.00, unit: "шт" },
         "hydrant_gdr_1900": { name: 'Гидрант незамерзающий GDR " 1900 мм Беламос', price: 5902.80, unit: "шт" },
@@ -1186,7 +1177,7 @@ let currentOrderMode = 'materials';
         isUserEdited = true;
       }
       // 3. Если добавили греющий кабель вручную из каталога — обязательно добавляем Монтажный набор (1400 ₽)
-      ensureMandatoryHeatCableKit();
+      if (val === 'heat_cable') suggestHeatCableKit();
       recalcAndRender();
     }
 
@@ -1247,7 +1238,7 @@ let currentOrderMode = 'materials';
             <div style="display:flex; align-items:center;">
               <div class="qty-ctrl">
                 <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyItemQty(${idx}, -1)">−</button>
-                <input class="qty-input tabular" type="number" min="0" step="any" value="${qtyFormatted}" oninput="setItemQtyManual(${idx}, this.value)">
+                <input class="qty-input tabular" type="number" min="0" step="any" value="${qtyFormatted}" onchange="setItemQtyManual(${idx}, this.value)">
                 <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyItemQty(${idx}, 1)">+</button>
               </div>
               <span class="spec-unit-tag">${displayUnit}</span>
@@ -1299,6 +1290,17 @@ let currentOrderMode = 'materials';
         }
 
         const goodsOk = wantGoods && hasSelectedGoods();
+        if (goodsOk && activeTab === 'well') {
+          const count = Number(document.getElementById('houses_count').value);
+          for (const id of ['trench_distance','trench_distance_2'].slice(0, count)) {
+            const input = document.getElementById(id);
+            if (!input.value || !input.checkValidity()) {
+              alert('Укажите расстояние до каждого дома в метрах. Если трассы нет, введите 0.');
+              input.focus();
+              return;
+            }
+          }
+        }
         const worksOk = wantWorks && hasSelectedWorks();
         if (!goodsOk && !worksOk) {
           alert('Добавьте позиции в смету: выберите оборудование/товары и/или монтажные работы.');
@@ -1430,11 +1432,12 @@ let currentOrderMode = 'materials';
           chosen_tank: tankEl ? tankEl.value : 'tank_100vt',
           chosen_pump: pumpEl ? pumpEl.value : 'pump_none',
           houses_count: parseInt(document.getElementById('houses_count')?.value || '1', 10),
+          sgon_32_qty: Number(document.getElementById('sgon_32_qty')?.value || 0),
           depth: roundLengthCustom(document.getElementById('pump_depth')?.value || 40),
-          distance: roundLengthCustom(document.getElementById('trench_distance')?.value || 15),
+          distance: Number(document.getElementById('trench_distance')?.value || 0),
           distances: (parseInt(document.getElementById('houses_count')?.value || '1', 10) === 2)
-            ? [roundLengthCustom(document.getElementById('trench_distance')?.value || 15), roundLengthCustom(document.getElementById('trench_distance_2')?.value || 15)]
-            : [roundLengthCustom(document.getElementById('trench_distance')?.value || 15)],
+            ? [Number(document.getElementById('trench_distance')?.value || 0), Number(document.getElementById('trench_distance_2')?.value || 0)]
+            : [Number(document.getElementById('trench_distance')?.value || 0)],
           include_heat_cable: document.getElementById('include_heat_cable')?.checked || false,
           heat_cable_length: parseFloat(document.getElementById('heat_cable_length')?.value || 3) || 3,
           include_adapter_hydrants: document.getElementById('include_adapter_hydrants')?.checked || false,
@@ -1654,6 +1657,7 @@ let currentOrderMode = 'materials';
     }
 
     function resetOrder() {
+      for (const id of ['trench_distance','trench_distance_2']) document.getElementById(id).value = '';
       document.getElementById('receipt-modal').style.display = 'none';
       setSheetBackdrop(false);
       setFloatingDockVisible(true);
@@ -1705,7 +1709,7 @@ let currentOrderMode = 'materials';
         if (lTime) lTime.innerText = 'Желаемое время доставки:';
         if (hint) hint.style.display = 'none';
         toggleLogisticsFields();
-        calcWell(true);
+        if (!isUserEdited) calcWell(true);
       } else if (mode === 'works') {
         if (contMat) contMat.style.display = 'none';
         if (contWorks) contWorks.style.display = 'block';
@@ -1727,7 +1731,7 @@ let currentOrderMode = 'materials';
         if (lTime) lTime.innerText = 'Дата и время выезда бригады / доставки:';
         if (hint) hint.style.display = 'block';
         toggleLogisticsFields();
-        calcWell(true);
+        if (!isUserEdited) calcWell(true);
         renderWorksList();
         updateGrandTotal();
       }
@@ -2244,6 +2248,7 @@ let currentOrderMode = 'materials';
           return;
         }
         renderAdminMountingCardDetail(resp.data);
+        orderLines(document.getElementById('admMountingCardDetail'), orderId, _getAdminAuthHeaders, () => openAdminMountingCard(orderId));
       } catch (e) {
         box.innerHTML = `<div style="color:var(--danger);">${e.message}</div>`;
       }
@@ -2430,6 +2435,7 @@ let currentOrderMode = 'materials';
         const resp = await res.json();
         if (res.ok && resp.status === 'ok') {
           renderAdminMountingCardDetail(resp.data);
+          orderLines(document.getElementById('admMountingCardDetail'), orderId, _getAdminAuthHeaders, () => openAdminMountingCard(orderId));
           tgHapticImpact('light');
           alert('Монтажная карточка сохранена');
         } else {

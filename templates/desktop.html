@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';">
   <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';document.head.appendChild(s);"></script>
   <link rel="stylesheet" href="/static/css/desktop.css?v={{ asset_version }}">
+  <script src="/static/js/order-lines.js?v=1"></script>
 </head>
 <body>
   <div id="deskLoading" class="auth-screen">
@@ -586,7 +587,7 @@
                   </div>
                   <div>
                     <label class="field-label">Расстояние до дома (м)</label>
-                    <input id="cDistance" class="input tabular" type="number" value="15" min="1" max="150" onchange="Desk.calcRecalculate()">
+                    <input id="cDistance" class="input tabular" type="number" placeholder="Введите метры или 0" required min="0" step="0.001" onchange="Desk.calcRecalculate()">
                   </div>
                 </div>
 
@@ -615,7 +616,7 @@
                   </div>
                   <div id="cDist2Wrap" class="hidden">
                     <label class="field-label">Расстояние до 2-го дома (м)</label>
-                    <input id="cDistance2" class="input tabular" type="number" value="15" min="1" max="150" onchange="Desk.calcRecalculate()">
+                    <input id="cDistance2" class="input tabular" type="number" placeholder="Введите метры или 0" required min="0" step="0.001" onchange="Desk.calcRecalculate()">
                   </div>
                   <div>
                     <label class="field-label">Ценовая категория</label>
