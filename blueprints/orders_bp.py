@@ -793,18 +793,16 @@ def api_ios_update_order():
 def get_user_orders():
     try:
         req_body = (request.json or {}) if request.is_json else {}
-        user_id = str(request.args.get("user_id") or req_body.get("user_id") or "").strip()
-        init_data = str(request.args.get("init_data") or req_body.get("init_data") or request.headers.get("X-Telegram-Init-Data") or "").strip()
-        if (not user_id or user_id == "0") and init_data:
-            extracted = _extract_tg_uid_from_init_data(init_data)
-            if extracted:
-                user_id = extracted
+        actor = resolve_authenticated_actor(req_body)
+        if not actor:
+            return jsonify(status="error", message="Требуется авторизация"), 401
+        if actor.get("blocked") or get_partner_approval_status(actor) != "approved":
+            return jsonify(status="error", message="Доступ ограничен"), 403
+        user_id = str(actor.get("id") or "").strip()
         if user_id == "0":
             user_id = ""
-
-        phone = str(request.args.get("phone") or req_body.get("phone") or "").strip()
-        email = str(request.args.get("email") or req_body.get("email") or "").strip().lower()
-
+        phone = str(actor.get("phone") or "").strip()
+        email = str(actor.get("email") or "").strip().lower()
         if not any([user_id, phone, email]):
             return jsonify({"status": "ok", "orders": [], "resolved_user_id": ""}), 200
 

@@ -1,0 +1,9 @@
+.git
+.env*
+**/*.db*
+**/*.sqlite*
+**/*.zip
+data/
+db_backups/
+deploy_snapshots/
+**/__pycache__/

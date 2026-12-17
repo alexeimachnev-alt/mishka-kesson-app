@@ -3572,27 +3572,19 @@
       const curLang = document.getElementById('langSelect').value || 'ru';
       let orders = [];
 
-      const tgApp = window.Telegram ? window.Telegram.WebApp : null;
-      let uid = 0;
-      if (tgApp && tgApp.initDataUnsafe && tgApp.initDataUnsafe.user) {
-          uid = tgApp.initDataUnsafe.user.id || 0;
-      }
-      
-      const phoneEl = document.getElementById('contactPhone');
-      const phone = phoneEl ? phoneEl.value.trim() : '';
-      try {
-        const res = await fetch(`/api/user_orders?user_id=${uid}&phone=${encodeURIComponent(phone)}`);
-        if (res.ok) {
+      const headers = _getAdminAuthHeaders();
+      if (headers.Authorization || headers['X-Telegram-Init-Data']) {
+        try {
+          const res = await fetch('/api/user_orders', { headers, cache: 'no-store' });
+          if (!res.ok) throw new Error('history');
           const srvData = await res.json();
-          if (srvData.orders && srvData.orders.length > 0) {
-            orders = srvData.orders;
-          }
+          if (!Array.isArray(srvData.orders)) throw new Error('history');
+          orders = srvData.orders;
+        } catch (err) {
+          listContainer.textContent = 'Не удалось загрузить историю. Откройте приложение заново и повторите попытку.';
+          return;
         }
-      } catch(err) {
-        console.log('Сервер заказов недоступен, читаем из памяти устройства...');
-      }
-
-      if (orders.length === 0) {
+      } else {
         try {
           orders = JSON.parse(localStorage.getItem('mishka_orders_history') || '[]');
         } catch(e) {

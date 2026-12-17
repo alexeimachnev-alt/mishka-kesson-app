@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite*
+*.zip
+__pycache__/
+data/
+db_backups/
+deploy_snapshots/
