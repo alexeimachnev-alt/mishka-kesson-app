@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 
 enum class MishkaOrderEntry(val title: String, val description: String) {
     MATERIALS("Материалы", "Трубы, насосы и комплектующие"),
-    ASSEMBLY("Готовые сборки", "Кессон с ЧП, гидробаком или адаптер"),
+    ASSEMBLY("Готовые сборки", "Кессон с ЧП, кессон с гидробаком, скважинный адаптер"),
     WORKS("Монтажные работы", "Выбрать работы и объём"),
     PROJECT("Материалы + монтаж", "Собрать заказ на весь объект")
 }
@@ -58,6 +58,14 @@ fun MishkaOrderHome(
                 ) {
                     Text("Найти материал", color = Color.White)
                 }
+                if (cartItemCount > 0) {
+                    TextButton(
+                        onClick = onOpenCart,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    ) {
+                        Text("Продолжить заказ · $cartItemCount", color = Color.White)
+                    }
+                }
             }
         }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -77,11 +85,6 @@ fun MishkaOrderHome(
                         }
                     }
                 }
-            }
-        }
-        if (cartItemCount > 0) {
-            TextButton(onClick = onOpenCart, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("Продолжить заказ · $cartItemCount")
             }
         }
     }

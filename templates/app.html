@@ -1316,7 +1316,7 @@
     }
 
   </style>
-  <link rel="stylesheet" href="/static/css/mobile-order.css?v=1">
+  <link rel="stylesheet" href="/static/css/mobile-order.css?v=2">
 </head>
 <body>
 
@@ -1350,13 +1350,16 @@
         <button type="button" class="order-search-entry" onclick="MobileOrder.show('materials', true)">
           Найти материал по названию или артикулу
         </button>
+        <button type="button" id="resumeOrder" class="order-resume" hidden onclick="MobileOrder.show('cart')">
+          Продолжить заказ <span aria-hidden="true">→</span>
+        </button>
       </div>
       <div class="order-choices">
         <button type="button" onclick="MobileOrder.show('materials')">
           <strong>Материалы</strong><span>Трубы, насосы и комплектующие</span>
         </button>
         <button type="button" onclick="MobileOrder.show('assembly')">
-          <strong>Готовые сборки</strong><span>Кессон с ЧП, гидробаком или адаптер</span>
+          <strong>Готовые сборки</strong><span>Кессон с ЧП, кессон с гидробаком, скважинный адаптер</span>
         </button>
         <button type="button" onclick="MobileOrder.show('works')">
           <strong>Монтажные работы</strong><span>Выбрать работы и объём</span>
@@ -1365,7 +1368,6 @@
           <strong>Материалы + монтаж</strong><span>Собрать заказ на весь объект</span>
         </button>
       </div>
-      <button type="button" id="resumeOrder" class="order-link" hidden onclick="MobileOrder.show('cart')">Продолжить заказ</button>
     </section>
     <section id="orderPageHeader" class="order-page-header" hidden>
       <button type="button" class="order-link" onclick="MobileOrder.back()">← Назад</button>
