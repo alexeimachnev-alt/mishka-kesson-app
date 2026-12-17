@@ -609,6 +609,35 @@ a:hover { text-decoration: underline; }
 .drawer-head { padding: 18px 22px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .drawer-body { flex: 1; overflow-y: auto; padding: 20px 22px; }
 
+#orderDrawer { width: 100%; border-left: 0; overflow-wrap: anywhere; }
+#orderDrawer .drawer-head { flex: none; }
+#orderDrawer .icon-btn { flex-shrink: 0; }
+#drawerOrderBody { overscroll-behavior: contain; }
+#drawerOrderBody > details form:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  align-items: end;
+  column-gap: 16px;
+}
+.order-layout {
+  display: grid;
+  grid-template-columns: minmax(420px, 2fr) minmax(0, 3fr);
+  gap: 24px;
+}
+.order-layout .mc-editor-head > div { flex-wrap: wrap; }
+.order-layout .btn { white-space: normal; height: auto; min-height: 32px; }
+@media (max-width: 999px) {
+  .order-layout { display: flex; flex-direction: column; gap: 0; }
+  .order-overview { display: contents; }
+  .order-progress { order: 1; }
+}
+@media (max-width: 540px) {
+  #orderDrawer .drawer-head, #drawerOrderBody { padding: 12px; }
+  .order-layout .kv-grid { grid-template-columns: 35% minmax(0, 1fr); }
+  .order-layout .mc-editor-grid { grid-template-columns: minmax(0, 1fr); }
+  .order-layout .qr-pickup-card { flex-direction: column; }
+}
+
 .timeline { position: relative; padding-left: 34px; margin: 6px 0 18px; }
 .timeline::before { content: ""; position: absolute; left: 13px; top: 12px; bottom: 12px; width: 2px; background: var(--border-strong); }
 .tl-item { position: relative; padding-bottom: 18px; }

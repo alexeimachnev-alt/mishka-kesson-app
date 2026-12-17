@@ -1125,7 +1125,14 @@ const Desk = (() => {
         </div>`;
     }
 
-    document.getElementById('drawerOrderBody').innerHTML = summaryHtml + qrPickupHtml + actionsHtml + foremanHtml + cashReportsHtml + mcEditorHtml + photosHtml + timelineHtml + itemsHtml;
+    document.getElementById('drawerOrderBody').innerHTML = `
+      <div class="order-layout">
+        <div class="order-overview">
+          <div>${summaryHtml}${qrPickupHtml}${actionsHtml}${foremanHtml}${cashReportsHtml}</div>
+          <div class="order-progress">${timelineHtml}</div>
+        </div>
+        <div>${mcEditorHtml}${itemsHtml}${photosHtml}</div>
+      </div>`;
     if (isAdmin || state.role === 'foreman') {
       orderLines(document.getElementById('drawerOrderBody'), o.id, authHeaders, async () => {
         await loadOrders(true);
