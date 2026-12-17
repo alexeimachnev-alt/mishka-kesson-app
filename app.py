@@ -6,6 +6,16 @@ import threading
 import requests
 from flask import Flask, request
 from werkzeug.middleware.proxy_fix import ProxyFix
+# Imports below may initialize SQLite. Verify the existing volume first.
+_startup = None
+if os.getenv("MISHKA_SHARED_DB") == "1":
+    import fcntl
+    from render_storage import check_paths, prepare
+    _root, _database = check_paths()
+    _writer = (_root / ".mishka-writer.lock").open("a")
+    fcntl.flock(_writer, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    _startup = prepare()
+
 from storage_utils import get_public_base_url
 
 from db_layer import init_db_and_migrate
@@ -58,14 +68,15 @@ def setup_bot_mode():
     render_url = get_public_base_url(default="")
     use_webhook = os.getenv("USE_WEBHOOK", "true").lower() == "true"
     if render_url and use_webhook:
-        try:
-            bot.remove_webhook()
-            time.sleep(0.5)
-            bot.set_webhook(url=f"{render_url}/webhook/{BOT_TOKEN}", drop_pending_updates=True)
-            print("Webhook успешно установлен!")
-            return
-        except Exception as e:
-            print(f"Ошибка установки вебхука, переключаемся на polling: {e}")
+        # Replace the webhook directly, keeping queued updates during cutover.
+        while True:
+            try:
+                if bot.set_webhook(url=f"{render_url}/webhook/{BOT_TOKEN}", drop_pending_updates=False):
+                    print("Webhook успешно установлен!")
+                    return
+            except Exception as exc:
+                print(f"[TG] Не удалось установить вебхук ({type(exc).__name__})")
+            time.sleep(30)
     print(f"Запуск Telegram Polling... Администраторы: {ADMIN_CHAT_IDS}")
     try:
         bot.remove_webhook()
@@ -94,6 +105,10 @@ def keep_alive_ping():
 init_db_and_migrate()
 load_config_on_startup()
 sync_builtin_staff_to_ios_db()
+if _startup:
+    from calc_module import ACTIVE_ORDERS
+    _startup.verify(ACTIVE_ORDERS)
+    del _startup
 start_retention_background_worker()
 start_db_backup_worker()
 
