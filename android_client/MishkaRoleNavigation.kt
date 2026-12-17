@@ -50,7 +50,7 @@ object MishkaRoleNavigation {
                     listOf(NavTabItem(ROUTE_PENDING_APPROVAL, "Статус заявки", "hourglass_top"))
                 } else {
                     listOf(
-                        NavTabItem(ROUTE_CONFIGURATOR, "Конфигуратор", "tune"),
+                        NavTabItem(ROUTE_CONFIGURATOR, "Новый заказ", "tune"),
                         NavTabItem(ROUTE_MY_ORDERS, "Мои заказы", "receipt_long"),
                         NavTabItem(ROUTE_DRAFTS_KP, "КП и черновики", "description")
                     )

@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta name="mishka-bundle-spec" content="{{ bundle_spec_revision }}">
   <meta name="theme-color" content="#090A0D">
@@ -1316,6 +1316,7 @@
     }
 
   </style>
+  <link rel="stylesheet" href="/static/css/mobile-order.css?v=1">
 </head>
 <body>
 
@@ -1341,6 +1342,45 @@
   </header>
 
   <main class="app-shell">
+    <section id="orderHome" class="order-home" aria-labelledby="orderHomeTitle">
+      <div class="order-hero">
+        <p class="order-brand-label">ПК «МИШКА»</p>
+        <h1 id="orderHomeTitle">Что нужно<br>на объект?</h1>
+        <p>Материалы, сборки и монтаж в одном заказе.</p>
+        <button type="button" class="order-search-entry" onclick="MobileOrder.show('materials', true)">
+          Найти материал по названию или артикулу
+        </button>
+      </div>
+      <div class="order-choices">
+        <button type="button" onclick="MobileOrder.show('materials')">
+          <strong>Материалы</strong><span>Трубы, насосы и комплектующие</span>
+        </button>
+        <button type="button" onclick="MobileOrder.show('assembly')">
+          <strong>Готовые сборки</strong><span>Кессон с ЧП, гидробаком или адаптер</span>
+        </button>
+        <button type="button" onclick="MobileOrder.show('works')">
+          <strong>Монтажные работы</strong><span>Выбрать работы и объём</span>
+        </button>
+        <button type="button" onclick="MobileOrder.show('project')">
+          <strong>Материалы + монтаж</strong><span>Собрать заказ на весь объект</span>
+        </button>
+      </div>
+      <button type="button" id="resumeOrder" class="order-link" hidden onclick="MobileOrder.show('cart')">Продолжить заказ</button>
+    </section>
+    <section id="orderPageHeader" class="order-page-header" hidden>
+      <button type="button" class="order-link" onclick="MobileOrder.back()">← Назад</button>
+      <h1 id="orderPageTitle" tabindex="-1"></h1>
+      <p id="orderPageDescription" hidden></p>
+    </section>
+    <section id="orderProject" class="card" hidden aria-label="Выбор состава заказа">
+      <button class="order-section-link" type="button" onclick="MobileOrder.show('assembly')">Подобрать сборку <span aria-hidden="true">→</span></button>
+      <button class="order-section-link" type="button" onclick="MobileOrder.show('materials')">Добавить материалы <span aria-hidden="true">→</span></button>
+      <button class="order-section-link" type="button" onclick="MobileOrder.show('works')">Выбрать монтажные работы <span aria-hidden="true">→</span></button>
+    </section>
+    <section id="orderEmpty" class="card" hidden>
+      <p>В корзине пока пусто. Добавьте материалы, сборку или работы.</p>
+      <button type="button" class="order-link" onclick="MobileOrder.show('home')">Перейти к выбору</button>
+    </section>
 
     <!-- ВХОД АДМИНИСТРАТОРА (5 НАЖАТИЙ НА ЗАГОЛОВОК — ДЛЯ ПК / БРАУЗЕРА) -->
     <div id="secretDebugAuthBox" class="card" style="display:none; border-color:rgba(255,159,10,0.4);">
@@ -1557,9 +1597,8 @@
 
       <div id="secWell">
         <!-- ШАГ 1: TESLA CONFIGURATOR -->
-        <div class="card">
-          <span class="card-eyebrow">Конфигуратор</span>
-          <div class="card-title" id="tEquip">1. Система обустройства</div>
+        <div class="card" id="orderAssembly">
+          <div class="card-title" id="tEquip">Система обустройства</div>
 
           <label id="lblEquipType" style="display:none;">Тип системы:</label>
           <select id="equip_type" class="sr-select-synced" onchange="onEquipTypeChanged()">
@@ -1576,7 +1615,7 @@
               </div>
               <div class="tesla-card-right">
                 <span class="tesla-check">✓</span>
-                <span class="tesla-card-tag tabular">от 61 806 ₽</span>
+
               </div>
             </button>
             <button type="button" class="tesla-card" data-equip="kesson_ga" onclick="selectEquipCard('kesson_ga')">
@@ -1586,7 +1625,7 @@
               </div>
               <div class="tesla-card-right">
                 <span class="tesla-check">✓</span>
-                <span class="tesla-card-tag tabular">от 62 894 ₽</span>
+
               </div>
             </button>
             <button type="button" class="tesla-card" data-equip="adapter" onclick="selectEquipCard('adapter')">
@@ -1705,19 +1744,19 @@
 
           <div class="grid-2">
             <div>
-              <label id="lblDepth">Глубина насоса (м)</label>
+              <label for="pump_depth" id="lblDepth">Глубина насоса (м)</label>
               <input type="number" id="pump_depth" value="40" min="1" oninput="calcWell()">
               <div id="depth_round_hint" class="field-hint tabular">В расчёт: 40 м</div>
             </div>
             <div>
-              <label id="lblDist1">Трасса до Дома №1 (м)</label>
+              <label for="trench_distance" id="lblDist1">Трасса до Дома №1 (м)</label>
               <input type="number" id="trench_distance" placeholder="0" required step="0.001" autocomplete="off" min="0" oninput="calcWell()">
               <div id="dist1_round_hint" class="field-hint tabular">Введите метры или 0</div>
             </div>
           </div>
 
           <div id="house2_distance_box" style="display:none;">
-            <label id="lblDist2">Трасса до Дома №2 (м)</label>
+            <label for="trench_distance_2" id="lblDist2">Трасса до Дома №2 (м)</label>
             <input type="number" id="trench_distance_2" placeholder="0" required step="0.001" autocomplete="off" min="0" oninput="calcWell()">
             <div id="dist2_round_hint" class="field-hint tabular">Введите метры или 0 (добавлены тройник и переход)</div>
           </div>
@@ -1745,23 +1784,26 @@
           </div>
         </div>
 
-        <!-- ШАГ 2: СПЕЦИФИКАЦИЯ И ПОИСК -->
-        <div class="card">
-          <span class="card-eyebrow">Спецификация</span>
-          <div class="card-title" id="tSpec">2. Состав комплекта</div>
+        <div class="card" id="orderGoods">
+          <div class="card-title" id="tSpec">Материалы в заказе</div>
           <div id="spec-list"></div>
+          <button type="button" class="order-link" onclick="MobileOrder.show('materials')">+ Добавить материалы</button>
+          <button type="button" class="order-link" onclick="MobileOrder.show('assembly')">Настроить сборку</button>
+        </div>
+        <div class="card" id="orderMaterials">
 
           <div class="add-item-card">
-            <label id="lblAddExtra" style="color:var(--text); font-weight:600; margin-bottom:8px;">Добавить позицию со склада</label>
+            <label for="extraCatalogSearch" id="lblAddExtra" style="color:var(--text); font-weight:600; margin-bottom:8px;">Добавить позицию со склада</label>
             <div class="extra-search-wrap" id="extraCatalogSearchWrap">
               <div class="extra-search-input-row">
                 <svg class="extra-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-                <input type="text" id="extraCatalogSearch" class="extra-search-input" placeholder="Поиск по складу (кран, насос, ПНД, Belamos...)" autocomplete="off" oninput="filterExtraCatalog(true)" onfocus="openExtraCatalogSuggestions()" onkeydown="handleExtraCatalogSearchKey(event)">
+                <input type="text" id="extraCatalogSearch" class="extra-search-input" placeholder="Например, ПНД 32 или Belamos" autocomplete="off" oninput="filterExtraCatalog(true)" onfocus="openExtraCatalogSuggestions()" onkeydown="handleExtraCatalogSearchKey(event)">
                 <button type="button" id="extraCatalogSearchClear" class="extra-search-clear" title="Очистить" onclick="clearExtraCatalogSearch()">✕</button>
               </div>
               <div id="extraCatalogSearchMeta" class="extra-search-meta tabular"></div>
               <div id="extraCatalogSuggestions" class="extra-suggestions"></div>
             </div>
+            <div id="orderCatalog" class="order-catalog"></div>
             <div class="extra-select-row">
               <select id="extraCatalogSelect">
             <option value="pipe_pnd_32">Труба ПНД 32х3,0 SDR 11 (PN 16) бух.250м (синяя) (83 ₽/м)</option>
@@ -1830,10 +1872,12 @@
     <!-- ==================== БЛОК: МОНТАЖ И РАБОТЫ ==================== -->
     <div id="containerWorks" style="display:none;">
       <div class="card">
-        <span class="card-eyebrow">Услуги бригады</span>
+
         <div class="card-title">Монтажные и земляные работы</div>
         <div class="field-hint" style="margin:-4px 0 12px; color:var(--text-secondary);">📍 Указанные цены на монтажные работы входят в <b>150 км</b> от склада, далее — <b>20 ₽ за 1 км</b> (начисляется автоматически при точке на карте свыше 150 км).</div>
 
+        <label class="order-work-search" for="orderWorkSearch">Поиск работ</label>
+        <input class="order-work-search" type="search" id="orderWorkSearch" placeholder="Например, монтаж насоса" oninput="renderWorksList()">
         <div class="works-filter-bar">
           <button class="tab-btn active" type="button" onclick="filterWorks('all', this)">Все</button>
           <button class="tab-btn" type="button" onclick="filterWorks('kesson', this)">Кессоны</button>
@@ -1868,14 +1912,14 @@
       <div class="card-title" id="tLogistics">Получение заказа</div>
 
       <div id="materialsLogisticsWrapper">
-        <label id="lblLogType">Способ получения</label>
+        <label for="logisticsType" id="lblLogType">Способ получения</label>
         <select id="logisticsType" onchange="toggleLogisticsFields()">
           <option value="pickup" id="optPickup" selected>Самовывоз со склада (п. Некрасовский)</option>
           <option value="delivery" id="optDelivery">Доставка на объект заказчика</option>
         </select>
 
         <div id="pickupBox">
-          <label id="lblPickupTime">Дата и время приезда на склад</label>
+          <label for="pickupDateTime" id="lblPickupTime">Дата и время приезда на склад</label>
           <input type="text" id="pickupDateTime" placeholder="Сегодня к 15:30 или завтра утром">
           <a class="btn-maps" id="btnNavMaps" href="https://yandex.ru/navi?text=56.047416,37.538633&si=vuyt53qweyhyb7h2vyjb16pg04" target="_blank">
             Открыть склад в Яндекс.Навигаторе
@@ -1887,7 +1931,7 @@
       </div>
 
       <div id="deliveryBox" style="display:none;">
-        <label id="lblDeliveryAddress">Адрес объекта / доставки</label>
+        <label for="deliveryAddress" id="lblDeliveryAddress">Адрес объекта / доставки</label>
         <div class="addr-search-wrap">
           <div class="addr-search-row">
             <input type="text" id="deliveryAddress" placeholder="МО, Дмитровский р-н, д. Подосинки..." autocomplete="off" oninput="onDeliveryAddressInput(this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();findAddressOnMap();}">
@@ -1909,13 +1953,13 @@
         </div>
 
         <div id="customerPhoneBox" style="display:none;">
-          <label id="lblCustomerName" style="color:var(--warning);">Имя клиента (конечный заказчик на объекте)</label>
+          <label for="customerName" id="lblCustomerName" style="color:var(--warning);">Имя клиента (конечный заказчик на объекте)</label>
           <input type="text" id="customerName" placeholder="Например: Алексей Иванов (для карточки монтажа)">
-          <label id="lblCustomerPhone" style="color:var(--warning);">Телефон клиента (на объекте)</label>
+          <label for="customerPhone" id="lblCustomerPhone" style="color:var(--warning);">Телефон клиента (на объекте)</label>
           <input type="tel" id="customerPhone" placeholder="+7 (___) ___-__-__">
         </div>
 
-        <label id="lblDeliveryTime">Желаемая дата и время</label>
+        <label for="deliveryTime" id="lblDeliveryTime">Желаемая дата и время</label>
         <input type="text" id="deliveryTime" placeholder="Завтра с 10:00 до 14:00">
         <div id="worksDistanceHint" class="field-hint" style="display:none;">
           Маршрут доставки / выезда бригады рассчитывается по дорогам от склада «МИШКА» (п. Некрасовский).
@@ -1924,17 +1968,38 @@
     </div>
 
     <!-- ==================== КОНТАКТНЫЕ ДАННЫЕ ==================== -->
-    <div class="card highlight-card">
-      <span class="card-eyebrow">Оформление</span>
+    <div class="card highlight-card" id="orderContact">
       <div class="card-title" id="tContact">Контактные данные</div>
-      <label id="lblContactName">Имя партнёра / монтажника (кто оформляет)</label>
+      <label for="contactName" id="lblContactName">Имя партнёра / монтажника (кто оформляет)</label>
       <input type="text" id="contactName" placeholder="Например: Фёдор (Королёв)">
-      <label id="lblCompany">Компания / Организация партнёра</label>
+      <label for="contactCompany" id="lblCompany">Компания / Организация партнёра</label>
       <input type="text" id="contactCompany" placeholder="Например: ООО АкваСтрой / Частный монтаж">
-      <label id="lblContactPhone">Телефон партнёра (для связи)</label>
+      <label for="contactPhone" id="lblContactPhone">Телефон партнёра (для связи)</label>
       <input type="tel" id="contactPhone" placeholder="+7 (___) ___-__-__" style="margin-bottom:0;">
     </div>
 
+    <section id="orderSummary" class="card" hidden aria-label="Сумма заказа">
+      <div id="orderPriceRows"></div>
+      <button type="button" class="order-link" onclick="MobileOrder.show('cart')">Изменить состав заказа</button>
+    </section>
+    <section id="orderCartActions" class="order-cart-actions" hidden>
+      <button class="order-link" type="button" onclick="MobileOrder.show('works')">+ Добавить работы</button>
+      <button class="order-link" type="button" onclick="MobileOrder.show('home')">Продолжить покупки</button>
+      <details id="orderQuote" class="card order-quote" hidden>
+        <summary>Коммерческое предложение</summary>
+        <label for="orderMarginMode">Наценка</label>
+        <select id="orderMarginMode">
+          <option value="none">Без наценки</option>
+          <option value="percent">В процентах</option>
+          <option value="fixed">В рублях</option>
+        </select>
+        <label for="orderMarginValue">Размер наценки</label>
+        <input id="orderMarginValue" type="number" min="0" step="0.01" inputmode="decimal" value="0">
+        <div id="orderQuoteTotals" class="order-muted" aria-live="polite"></div>
+        <button id="orderQuoteButton" class="order-link" type="button" onclick="MobileOrder.downloadQuote()">Скачать КП в PDF</button>
+      </details>
+    </section>
+    <div id="orderFeedback" role="status"></div>
   </main>
 
   <!-- НИЖНИЙ СТЕКЛЯННЫЙ ДОК ИТОГОВ (SUMMARY BAR + ГЛАВНАЯ КНОПКА) -->
@@ -1944,11 +2009,17 @@
         <span class="dock-meta tabular" id="dockItemsCount">30 поз. · Смета</span>
         <span class="dock-total-value tabular" id="dockTotalValue">0,00 ₽</span>
       </div>
-      <button class="btn-submit" id="btnSubmit" type="button" onclick="tgHapticImpact('light'); sendOrder()">Оформить заказ</button>
+      <button class="btn-submit" id="btnSubmit" type="button" onclick="MobileOrder.primary()">Оформить заказ</button>
     </div>
   </div>
 
   <!-- ЗАТЕМНЕНИЕ ДЛЯ iOS BOTTOM SHEETS -->
+  <nav id="orderNav" class="order-nav" aria-label="Заказ">
+    <button type="button" onclick="MobileOrder.show('home')">Главная</button>
+    <button type="button" onclick="MobileOrder.show('materials')">Каталог</button>
+    <button type="button" onclick="MobileOrder.show('cart')">Корзина <span id="orderNavCount"></span></button>
+    <button type="button" onclick="openOrderHistory()">Заказы</button>
+  </nav>
   <div id="sheetBackdrop" class="sheet-backdrop" onclick="closeAllBottomSheets()"></div>
 
   <!-- iOS BOTTOM SHEET: СХЕМА И ПРИНЦИП РАБОТЫ -->
@@ -2000,6 +2071,7 @@
 
 {% include 'telegram_boot.html' %}
 <script src="/static/js/order-lines.js?v=1"></script>
+<script src="/static/js/mobile/order-flow.js?v=1"></script>
 <script>
 
     let currentOrderMode = 'materials';
@@ -2253,7 +2325,7 @@
       const compInp = document.getElementById('contactCompany');
       if (compInp && t.phCompany) compInp.placeholder = t.phCompany;
       setT('lblContactPhone', t.lblContactPhone);
-      setT('btnSubmit', t.btnSubmit);
+      MobileOrder.sync();
       setT('badgeSuccess', t.badgeSuccess);
       setT('receiptSub', t.receiptSub);
       setT('lblReceiptTotal', t.lblReceiptTotal);
@@ -2553,6 +2625,8 @@
     }
 
     function calcWell(forceReset = false) {
+      const previousItems = currentItems;
+      const previousEdits = isUserEdited;
       if (isUserEdited && !forceReset) {
          // Optionally warn user
       }
@@ -2813,6 +2887,8 @@
         }
       }
 
+      currentItems = MobileOrder.mergeCalculation(currentItems, previousItems);
+      isUserEdited = previousEdits;
       recalcAndRender();
     }
 
@@ -3010,7 +3086,8 @@
         }
       }
 
-      if (showDropdown && tokens.length) {
+      MobileOrder.renderCatalog(matches);
+      if (showDropdown && tokens.length && !MobileOrder.isCatalog()) {
         renderExtraCatalogSuggestions(matches, tokens);
       } else {
         closeExtraCatalogSuggestions();
@@ -3096,13 +3173,7 @@
       }
     });
 
-    function addCatalogItem() {
-      const select = document.getElementById('extraCatalogSelect');
-      if (!select || select.selectedIndex < 0) return;
-      const val = select.value;
-      if (!val) return;
-      const text = select.options[select.selectedIndex].text;
-
+    function catalogItemInfo(val, text) {
       const catalogPrices = {
         "pipe_pnd_32": { name: "Труба ПНД 32х3,0 SDR 11 (PN 16) бух. 250м (синяя)", price: 83.00, unit: "м" },
         "pipe_pnd_20": { name: "Труба ПНД 20х2,0 SDR 11 (PN 16) бух. 500 м (синяя)", price: 36.00, unit: "м" },
@@ -3164,8 +3235,14 @@
       if (info && window.SERVER_CONFIG && window.SERVER_CONFIG.prices && window.SERVER_CONFIG.prices[val] !== undefined) {
         info.price = parseFloat(window.SERVER_CONFIG.prices[val]);
       }
-      if (!info) info = { name: text, price: 500, unit: "шт" };
-      
+      return info || { name: text, price: 500, unit: "шт" };
+    }
+
+    function addCatalogItem() {
+      const select = document.getElementById('extraCatalogSelect');
+      if (!select || select.selectedIndex < 0 || !select.value) return;
+      const val = select.value;
+      const info = catalogItemInfo(val, select.options[select.selectedIndex].text);
       const existing = currentItems.find(it => it.item_key === val || it.name === info.name);
       if (existing) {
         existing.qty += 1;
@@ -3242,7 +3319,7 @@
             <div style="display:flex; align-items:center;">
               <div class="qty-ctrl">
                 <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyItemQty(${idx}, -1)">−</button>
-                <input class="qty-input tabular" type="number" min="0" step="any" value="${qtyFormatted}" onchange="setItemQtyManual(${idx}, this.value)">
+                <input class="qty-input tabular" type="number" inputmode="decimal" aria-label="Количество" min="0" step="any" value="${qtyFormatted}" onchange="setItemQtyManual(${idx}, this.value)">
                 <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyItemQty(${idx}, 1)">+</button>
               </div>
               <span class="spec-unit-tag">${displayUnit}</span>
@@ -3262,6 +3339,9 @@
 
     async function sendOrder() {
       const btn = document.getElementById('btnSubmit');
+      if (MobileOrder.sending) return;
+      MobileOrder.sending = true;
+      btn.disabled = true;
       try {
         const lang = document.getElementById('langSelect').value || 'ru';
         const t = DICT[lang] || DICT.ru;
@@ -3294,11 +3374,12 @@
         }
 
         const goodsOk = wantGoods && hasSelectedGoods();
-        if (goodsOk && activeTab === 'well') {
+        if (goodsOk && MobileOrder.assemblyEnabled && activeTab === 'well') {
           const count = Number(document.getElementById('houses_count').value);
           for (const id of ['trench_distance','trench_distance_2'].slice(0, count)) {
             const input = document.getElementById(id);
             if (!input.value || !input.checkValidity()) {
+              MobileOrder.show('assembly');
               alert('Укажите расстояние до каждого дома в метрах. Если трассы нет, введите 0.');
               input.focus();
               return;
@@ -3401,7 +3482,7 @@
         const cleanAddrText = document.getElementById('deliveryAddress').value.trim();
 
         const payload = {
-          mode: currentOrderMode === 'works' ? 'works' : (currentOrderMode === 'combined' ? 'combined' : activeTab),
+          mode: !goodsOk ? 'works' : !MobileOrder.assemblyEnabled ? 'extras' : (worksOk ? 'combined' : activeTab),
           include_goods: wantGoods && goodsOk,
           include_works: wantWorks && worksOk,
           works_items: worksItemsPayload,
@@ -3430,7 +3511,7 @@
           user_id: tgUserId,
           init_data: (tgApp && tgApp.initData) ? tgApp.initData : '',
           worker_tag: tgUserTag,
-          equip_type: equipEl ? equipEl.value : 'kesson_vfd',
+          equip_type: MobileOrder.assemblyEnabled ? equipEl.value : '',
           chosen_kesson: kessonEl ? kessonEl.value : 'kesson_m1',
           price_tier: document.getElementById('kesson_price_tier')?.value || 'dealer',
           chosen_tank: tankEl ? tankEl.value : 'tank_100vt',
@@ -3450,10 +3531,13 @@
         };
 
         if (btn) {
-            btn.innerText = t.sending || "Отправка...";
+            btn.innerText = 'Проверяем сумму…';
             btn.disabled = true;
         }
 
+        if (!(await MobileOrder.reviewPrice(payload))) return;
+        btn.innerText = t.sending || 'Отправка…';
+        payload.idempotency_key = MobileOrder.requestKey(payload);
         const res = await fetch('/api/miniapp_order', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
@@ -3462,6 +3546,7 @@
         const resp = await res.json();
 
         if (resp.status === 'ok') {
+          MobileOrder.complete();
           document.getElementById('containerMaterials').style.display = 'none';
           document.getElementById('containerWorks').style.display = 'none';
           const combCard = document.getElementById('combinedTotalCard');
@@ -3529,16 +3614,16 @@
             items: resp.items || itemsToOrder
           });
         } else {
-          alert('Ошибка оформления заказа: ' + (resp.error || 'попробуйте позже'));
+          MobileOrder.feedback(resp.message || resp.error || 'Заказ не оформлен. Попробуйте ещё раз.');
         }
       } catch (err) {
-        alert('Сбой при отправке: ' + err.message);
+        MobileOrder.feedback('Не получили подтверждение. Проверьте интернет и повторите отправку.');
         console.error(err);
       } finally {
+        MobileOrder.sending = false;
         if (btn) {
           btn.disabled = false;
-          const lang = document.getElementById('langSelect').value || 'ru';
-          btn.innerText = (DICT[lang] && DICT[lang].btnSubmit) ? DICT[lang].btnSubmit : "Отправить заказ на склад";
+              MobileOrder.sync();
         }
       }
     }
@@ -3554,6 +3639,7 @@
     }
 
     async function openOrderHistory() {
+      if (MobileOrder.sending) return;
       document.getElementById('receipt-modal').style.display = 'none';
       document.getElementById('containerMaterials').style.display = 'none';
       document.getElementById('containerWorks').style.display = 'none';
@@ -3600,7 +3686,7 @@
       let html = '';
       orders.forEach((ord, idx) => {
         const isWorks = ord.is_works || (ord.mode === 'works');
-        const typeLabel = isWorks ? '🔨 Монтажные работы' : '📦 Оборудование и материалы';
+        const typeLabel = ord.is_combined ? 'Материалы + монтаж' : isWorks ? 'Монтажные работы' : 'Оборудование и материалы';
         const totalFormatted = (ord.total || 0).toLocaleString('ru-RU', {minimumFractionDigits: 2});
 
         let statusText = 'В сборке';
@@ -3622,21 +3708,27 @@
         }
 
         html += `
-        <div style="background:#17212b; border:1px solid rgba(255,255,255,0.08); border-radius:10px; padding:12px; margin-bottom:8px;">
+        <article class="order-history-card">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
-            <span style="font-weight:700; color:#fff; font-size:14px;">Заказ #${ord.order_id}</span>
+            <span style="font-weight:700; color:var(--text); font-size:15px;">Заказ #${escapeExtraHtml(ord.order_id)}</span>
             <span style="background:${statusBg}; color:#fff; font-size:11px; font-weight:700; padding:3px 10px; border-radius:12px;">${statusText}</span>
           </div>
-          <div style="font-size:12px; color:#cbd5e1; margin-bottom:4px;">
+          <div style="font-size:12px; color:var(--text-secondary); margin-bottom:4px;">
             <b>Тип:</b> ${typeLabel}
           </div>
-          <div style="font-size:12px; color:#94a3b8; margin-bottom:6px;">
-            <b>Адрес/Получение:</b> ${ord.delivery_type || ''} (${ord.delivery_info || '-'})
+          <div style="font-size:12px; color:var(--text-secondary); margin-bottom:6px;">
+            <b>Адрес/Получение:</b> ${escapeExtraHtml(ord.delivery_type || '')} ${escapeExtraHtml(ord.delivery_info || '')}
           </div>
           <div style="display:flex; justify-content:space-between; align-items:center; font-size:13px; font-weight:700;">
-            <span style="color:#4ade80;">Сумма: ${totalFormatted} ₽</span>
+            <span style="color:var(--text);">Сумма: ${totalFormatted} ₽</span>
           </div>
-        </div>`;
+          ${ord.pickup_qr_url && /самовывоз/i.test(ord.delivery_type || '') && st !== 'cancelled'
+            ? `<details><summary>QR-код для склада</summary><img loading="lazy" width="180" height="180"
+              alt="QR-код заказа" src="/api/orders/${encodeURIComponent(ord.order_id)}/qr.svg"></details>` : ''}
+          ${ord.items?.length ? `<details><summary>Состав заказа</summary><ul>${ord.items.map(item =>
+            `<li>${escapeExtraHtml(item.name || '')} · ${escapeExtraHtml(item.qty)} ${escapeExtraHtml(item.unit || '')}</li>`
+          ).join('')}</ul></details>` : ''}
+        </article>`;
       });
 
       listContainer.innerHTML = html;
@@ -3662,6 +3754,7 @@
       document.getElementById('btnSubmit').style.display = 'block';
       selectTab('well');
       switchOrderMode('materials');
+      MobileOrder.show('home');
     }
 
     function switchOrderMode(mode) {
@@ -3745,7 +3838,12 @@
       const container = document.getElementById('worksListContainer');
       let html = '<div style="display:flex; flex-direction:column; gap:4px;">';
 
-      const filtered = ALL_WORKS.filter(w => currentWorkFilter === 'all' || w.cat === currentWorkFilter);
+      const query = normalizeExtraSearchText(document.getElementById('orderWorkSearch').value).split(/\s+/).filter(Boolean);
+      const filtered = ALL_WORKS.filter(w => MobileOrder.isCart()
+        ? (selectedWorks[w.code] || 0) > 0
+        : (currentWorkFilter === 'all' || w.cat === currentWorkFilter)
+          && query.every(word => normalizeExtraSearchText(w.name + ' ' + w.code).includes(word)));
+      if (!filtered.length) html += '<p class="order-muted">Работы не найдены. Измените запрос или категорию.</p>';
 
       filtered.forEach(w => {
         const qty = selectedWorks[w.code] || 0;
@@ -3757,7 +3855,7 @@
         const isChecked = (qty > 0) ? 'checked' : '';
 
         html += `
-        <div class="spec-item" style="flex-direction:row; align-items:center; gap:10px;">
+        <div class="spec-item order-work-row">
           <input type="checkbox" style="width:22px; height:22px; min-height:22px; margin:0; padding:0; accent-color:var(--accent); -webkit-appearance:auto; appearance:auto; flex-shrink:0;" ${isChecked} onchange="tgHapticSelection(); toggleWorkCheck('${w.code}', this.checked)">
           <div style="flex:1; min-width:0;">
             <div style="font-size:0.86rem; font-weight:500; color:var(--text); line-height:1.3; word-break:break-word;">${displayName}</div>
@@ -3765,7 +3863,7 @@
           </div>
           <div class="qty-ctrl" style="flex-shrink:0;">
             <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyWorkQty('${w.code}', -1)">−</button>
-            <input class="qty-input tabular" type="number" min="0" value="${qty}" oninput="setWorkQtyManual('${w.code}', this.value)">
+            <input class="qty-input tabular" type="number" inputmode="decimal" step="any" min="0" aria-label="Объём работ" value="${qty}" oninput="setWorkQtyManual('${w.code}', this.value)">
             <button class="qty-btn" type="button" onclick="tgHapticSelection(); modifyWorkQty('${w.code}', 1)">+</button>
           </div>
         </div>`;
@@ -5175,6 +5273,7 @@
     function initOrRefreshDeliveryMap() {
       if (typeof L === 'undefined') return;
       const mapEl = document.getElementById('deliveryMap');
+      if (!mapEl?.getClientRects().length) return;
       if (!mapEl) return;
 
       if (!deliveryMap) {
@@ -5494,6 +5593,8 @@
       const dock = document.getElementById('floatingSummaryDock');
       if (!dock) return;
       dock.style.display = visible ? 'block' : 'none';
+      document.body.toggleAttribute('data-order-overlay', !visible);
+      MobileOrder.syncBackButton();
     }
 
     function openSchemeSheet() {
@@ -5502,6 +5603,7 @@
       setSheetBackdrop(true);
       const sheet = document.getElementById('schemeSheet');
       if (sheet) sheet.style.display = 'block';
+      MobileOrder.syncBackButton();
       tgHapticSelection();
     }
 
@@ -5512,6 +5614,7 @@
       const hist = document.getElementById('history-modal');
       const otherOpen = (rec && rec.style.display === 'block') || (hist && hist.style.display === 'block');
       if (!otherOpen) setSheetBackdrop(false);
+      MobileOrder.syncBackButton();
     }
 
     function closeAllBottomSheets() {
@@ -5558,6 +5661,7 @@
       }
       totalEl.innerText = total.toLocaleString('ru-RU', { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + ' ₽';
       metaEl.innerText = meta;
+      MobileOrder.sync();
     }
 
     initTelegramNativeChrome();
@@ -5566,7 +5670,12 @@
 
     // === ЗАПУСК ПРИЛОЖЕНИЯ С УЧЕТОМ НАСТРОЕК ===
     syncTeslaEquipCards(); updateSegmentedThumb(currentOrderMode);
-    applyServicesConfig().then(() => { syncTeslaEquipCards(); updateFloatingDock(); });
+    MobileOrder.init();
+    applyServicesConfig().finally(() => {
+      MobileOrder.restore();
+      syncTeslaEquipCards();
+      updateFloatingDock();
+    });
     
     if (currentOrderMode === 'works') {
       renderWorksList();
