@@ -4,9 +4,20 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ПК «МИШКА» — B2B Рабочий стол</title>
-  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';">
-  <script defer src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';document.head.appendChild(s);"></script>
+  <meta name="referrer" content="no-referrer">
+  <script>
+    if (location.hash.includes('tgWebAppData') || window.TelegramWebviewProxy) {
+      const sdk = document.createElement('script');
+      sdk.src = "{{ url_for('telegram_sdk') if request.endpoint == 'desk' else 'https://telegram.org/js/telegram-web-app.js' }}";
+      window.deskTelegramReady = new Promise(resolve => {
+        sdk.onload = sdk.onerror = resolve;
+        setTimeout(resolve, 4000);
+      });
+      document.head.appendChild(sdk);
+    }
+  </script>
+  <link rel="stylesheet" media="print" onload="this.media='all'" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';">
+  <script async src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';document.head.appendChild(s);"></script>
   <link rel="stylesheet" href="/static/css/desktop.css?v={{ asset_version }}">
   <script src="/static/js/order-lines.js?v=1"></script>
 </head>

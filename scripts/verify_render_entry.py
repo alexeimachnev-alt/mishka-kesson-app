@@ -61,3 +61,16 @@ with patch('render_miniapp.requests.post') as post, patch('render_miniapp.sleep'
     assert all("Webhook" not in c.args[0] for c in post.call_args_list)
 
 assert TARGET == "https://mishka.alexeimachnev.workers.dev/app?v=menu2"
+
+from desk_links import DESK_ORIGIN, desktop_url
+for origin in (DESK_ORIGIN, TIMEWEB):
+    assert desktop_url(origin, "mkh_example") == DESK_ORIGIN + "/desk#handoff=mkh_example"
+with patch("service_entry.requests.request") as send:
+    send.return_value.status_code = 200
+    for origin, sep in [(TIMEWEB, "?"), (DESK_ORIGIN, "#")]:
+        send.return_value.json.return_value = {"url":origin + "/desk" + sep + "handoff=mkh_example"}
+        reply = client.post("/api/desk/browser_handoff", json={})
+        assert reply.json["url"] == DESK_ORIGIN + "/desk#handoff=mkh_example"
+    send.return_value.json.return_value = {"url": "https://example.invalid/"}
+    assert client.post("/api/desk/browser_handoff", json={}).status_code == 502
+print("OK desktop links")

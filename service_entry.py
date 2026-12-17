@@ -77,6 +77,16 @@ if os.getenv("RENDER_SERVICE_ID") or os.getenv("RENDER", "").lower() in {"true",
         if 300 <= upstream.status_code < 400:
             upstream.close()
             return {"status": "error", "error": "Неожиданный ответ сервера"}, 502
+        if path == "desk/browser_handoff" and upstream.status_code == 200:
+            from desk_links import public_handoff
+            try:
+                payload = upstream.json()
+                payload["url"] = public_handoff(payload["url"])
+                return payload
+            except (ValueError, TypeError, KeyError, requests.RequestException):
+                return {"status": "error", "message": "Не удалось получить ссылку на кабинет"}, 502
+            finally:
+                upstream.close()
         response = Response(upstream.iter_content(65536), status=upstream.status_code,
                             headers={k: upstream.headers[k] for k in (
                                 "Content-Type", "Content-Disposition", "Content-Range", "Accept-Ranges"

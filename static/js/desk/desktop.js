@@ -322,6 +322,7 @@ const Desk = (() => {
   }
 
   async function init() {
+    if (window.deskTelegramReady) await window.deskTelegramReady;
     try {
       const saved = localStorage.getItem('mishka_desk_theme');
       applyTheme(saved || 'light');
@@ -347,7 +348,8 @@ const Desk = (() => {
     // Бесшовный одноразовый вход при открытии из Telegram во внешнем браузере
     try {
       const params = new URLSearchParams(window.location.search);
-      const handoff = (params.get('handoff') || '').trim();
+      const fragment = new URLSearchParams(window.location.hash.slice(1));
+      const handoff = (fragment.get('handoff') || params.get('handoff') || '').trim();
       if (handoff) {
         try { window.history.replaceState(null, '', '/desk'); } catch (e) {}
         const exch = await fetch('/api/desk/browser_handoff/exchange', {

@@ -980,7 +980,8 @@ def create_browser_handoff_url(
     base = (str(base_url or "").strip().rstrip("/") or get_public_base_url())
     if base.startswith("http://") and "onrender.com" in base:
         base = "https://" + base[len("http://"):]
-    return f"{base}/desk?handoff={code}", code
+    from desk_links import desktop_url
+    return desktop_url(base, code), code
 
 
 @desk_bp.route("/api/desk/browser_handoff", methods=["POST"])
