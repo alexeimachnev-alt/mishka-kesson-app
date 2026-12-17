@@ -45,3 +45,17 @@ with patch("service_entry.requests.get") as get:
     assert client.get("/health").status_code == 503
 assert not {"app", "db_layer", "bot_handlers"} & sys.modules.keys()
 print("OK Render UI, API, health, no local writer or bot")
+
+from render_miniapp import migrate_menu, OLD, TARGET
+assert 'src="/telegram-web-app.js"' in html
+with patch('render_miniapp.requests.post') as post, patch('render_miniapp.sleep'):
+    post.return_value.json.side_effect = [
+        dict(ok=True, result=dict(username='mishka_kesson_bot')),
+        dict(ok=True, result=dict(web_app=dict(url=OLD))),
+        dict(ok=True, result=True),
+        dict(ok=True, result=dict(web_app=dict(url=TARGET))),
+    ]
+    migrate_menu('test')
+    assert post.call_count == 4
+    assert post.call_args_list[2].kwargs['json']['menu_button']['web_app']['url'] == TARGET
+    assert all("Webhook" not in c.args[0] for c in post.call_args_list)

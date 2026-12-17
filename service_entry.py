@@ -8,7 +8,9 @@ if os.getenv("RENDER_SERVICE_ID") or os.getenv("RENDER", "").lower() in {"true",
     from constants import WAREHOUSE_BASELINE_REVISION
 
     TIMEWEB = "https://rkbperovo.duckdns.org"
+    from render_miniapp import install
     app = Flask(__name__)
+    install(app)
     app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
     print("[storage] Render serves UI; Timeweb API only. No local database or bot.", flush=True)
 

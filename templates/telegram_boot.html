@@ -1,7 +1,10 @@
 <!-- Render the interface before waiting for third-party scripts. -->
 <script>
   try {
-    window.TelegramWebviewProxy?.postEvent('web_app_ready', '{}');
+    const eventMessage = JSON.stringify({eventType: 'web_app_ready', eventData: ''});
+    if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent('web_app_ready', JSON.stringify(''));
+    else if (window.external && window.external.notify) window.external.notify(eventMessage);
+    else if (window.parent !== window) window.parent.postMessage(eventMessage, 'https://web.telegram.org');
   } catch (_) {}
 </script>
 <div id="tgBootWait" hidden style="position:fixed;inset:0;z-index:2147483647;background:#10151e;color:white;padding:25vh 24px;text-align:center;font:16px system-ui">
@@ -13,7 +16,7 @@
     document.getElementById('tgBootWait').hidden = false;
   }, 9000);
 </script>
-<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="{{ url_for('telegram_sdk') if request.endpoint in ['miniapp', 'staff'] else 'https://telegram.org/js/telegram-web-app.js' }}"></script>
 <script>
   clearTimeout(window.mishkaBootTimer);
   document.getElementById('tgBootWait').hidden =
