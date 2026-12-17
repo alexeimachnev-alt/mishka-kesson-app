@@ -1794,3 +1794,20 @@ def api_v2_order_cash_report_confirm(order_id, report_id):
         new_value={"paid_confirmed": new_paid, "report_id": report_id},
     )
     return jsonify({"status": "ok", "data": target, "paid_confirmed": new_paid}), 200
+
+
+@orders_bp.route("/api/ios/documents/generate", methods=["POST"])
+def android_dealer_documents():
+    actor = resolve_authenticated_actor()
+    if not actor:
+        return jsonify(status="error", message="Требуется авторизация"), 401
+    if actor.get("blocked") or normalize_role(actor.get("role")) not in (ROLE_ADMIN, ROLE_MANAGER, ROLE_AUDITOR):
+        return jsonify(status="error", message="Нет прав на генерацию документов"), 403
+    try:
+        # Local Timeweb component with the company's private templates.
+        from dealer_documents import generate_files
+        return jsonify(status="ok", data=generate_files(request.get_json(silent=True) or {}))
+    except (ImportError, FileNotFoundError):
+        return jsonify(status="error", message="Шаблоны документов недоступны"), 503
+    except Exception:
+        return jsonify(status="error", message="Не удалось подготовить документы"), 500

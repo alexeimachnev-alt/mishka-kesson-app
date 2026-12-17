@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Главная точка входа сервера ПК «МИШКА» (REST API для Android/iOS + опционально Telegram)."""
 import os
+import hmac
 import time
 import threading
 import requests
@@ -48,8 +49,14 @@ def _add_mobile_cors_headers(resp):
     return resp
 
 if TELEGRAM_ACTIVE and BOT_TOKEN:
-    @app.route(f"/webhook/{BOT_TOKEN}", methods=["POST"])
+    hook_secret = os.getenv("MISHKA_WEBHOOK_SECRET", "")
+    hook_path = "/telegram/updates" if hook_secret else f"/webhook/{BOT_TOKEN}"
+
+    @app.route(hook_path, methods=["POST"])
     def telegram_webhook():
+        if hook_secret and not hmac.compare_digest(
+                request.headers.get("X-Telegram-Bot-Api-Secret-Token", "").encode(), hook_secret.encode()):
+            return "Forbidden", 403
         ct = (request.headers.get("content-type") or "").lower()
         if request.is_json or "application/json" in ct:
             try:
@@ -57,7 +64,7 @@ if TELEGRAM_ACTIVE and BOT_TOKEN:
                 bot.process_new_updates([update])
                 return "OK", 200
             except Exception as e:
-                print(f"[TG WEBHOOK ERR] {e}")
+                print(f"[TG WEBHOOK ERR] {type(e).__name__}")
                 return "OK", 200
         return "Forbidden", 403
 
@@ -71,7 +78,8 @@ def setup_bot_mode():
         # Replace the webhook directly, keeping queued updates during cutover.
         while True:
             try:
-                if bot.set_webhook(url=f"{render_url}/webhook/{BOT_TOKEN}", drop_pending_updates=False):
+                if bot.set_webhook(url=render_url + hook_path, secret_token=hook_secret or None,
+                                   drop_pending_updates=False):
                     print("Webhook успешно установлен!")
                     return
             except Exception as exc:
@@ -113,7 +121,8 @@ start_retention_background_worker()
 start_db_backup_worker()
 
 if TELEGRAM_ACTIVE:
-    threading.Thread(target=setup_bot_mode, daemon=True).start()
+    if not _env_flag("MISHKA_MANUAL_WEBHOOK"):
+        threading.Thread(target=setup_bot_mode, daemon=True).start()
 else:
     print("[CORE] Telegram-адаптер отключён — сервер запущен в автономном режиме (Android / REST API).")
 

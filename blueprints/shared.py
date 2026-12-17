@@ -126,6 +126,9 @@ def sync_builtin_staff_to_ios_db():
     load_ios_users()
     for dep_email in DEPRECATED_STAFF_EMAILS:
         if dep_email in IOS_USERS_DB:
+            # Existing Android staff keep their previous role and blocked flag.
+            if _env_flag("MISHKA_IMPORT_ANDROID") and IOS_USERS_DB[dep_email].get("role") in ("manager", "auditor"):
+                continue
             IOS_USERS_DB[dep_email]["blocked"] = True
             IOS_USERS_DB[dep_email]["role"] = ROLE_PARTNER
 

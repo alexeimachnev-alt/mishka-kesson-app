@@ -170,7 +170,7 @@ def create_hot_db_backup(*, reason: str = "scheduled", send_to_telegram: bool = 
             _mark_scheduled_date_msk(today_str)
 
         tg_sent = False
-        if send_to_telegram:
+        if send_to_telegram and os.getenv("MISHKA_LOCAL_BACKUPS_ONLY") != "1":
             bot_token = (os.getenv("TELEGRAM_BOT_TOKEN") or os.getenv("BOT_TOKEN") or "").strip()
             owner_id = (os.getenv("ADMIN_CHAT_ID") or "551209811").strip()
             if bot_token and not bot_token.startswith("0:") and owner_id.isdigit():
