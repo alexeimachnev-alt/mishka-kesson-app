@@ -37,6 +37,9 @@ from calc_module import (
 from admin_config import get_user_discount_entry
 from ios_auth_helpers import (
     ROLE_ADMIN,
+    ROLE_MANAGER,
+    ROLE_AUDITOR,
+    can_view_order_totals,
     ROLE_WAREHOUSE,
     ROLE_FOREMAN,
     ROLE_PARTNER,
@@ -352,7 +355,7 @@ def _serialize_order_for_ios(oid: str, order: dict, *, viewer_role: str = ROLE_A
 
     role = normalize_role(viewer_role)
     show_item_prices = can_view_item_prices(role)
-    show_totals = role in (ROLE_ADMIN, ROLE_PARTNER, ROLE_FOREMAN)
+    show_totals = can_view_order_totals(role)
 
     sync_delivery_collected_flags(order)
     raw_items = order.get("items", [])
@@ -483,7 +486,7 @@ def api_ios_get_orders():
         refresh_active_orders_from_db()
         results = []
         for oid, order in ACTIVE_ORDERS.items():
-            if role in (ROLE_ADMIN, ROLE_WAREHOUSE):
+            if can_manage_orders(role):
                 results.append(_serialize_order_for_ios(oid, order, viewer_role=role))
             elif role == ROLE_FOREMAN:
                 if foreman_assigned_to_order(order, actor):
@@ -646,7 +649,7 @@ def _order_lines(order_id, data, legacy=False):
     from warehouse_items import is_physical_goods_item
     actor = resolve_authenticated_actor(data)
     role = normalize_role(actor.get("role")) if actor else None
-    admin = role == ROLE_ADMIN
+    admin = role in (ROLE_ADMIN, ROLE_MANAGER)
     if not actor or actor.get("blocked") or not (admin or role == ROLE_FOREMAN):
         return jsonify(status="error", message="Нет доступа"), 403
     with get_order_lock(order_id):
@@ -850,6 +853,8 @@ def handle_miniapp_order():
         actor = resolve_authenticated_actor(data)
         if actor:
             actor_role = normalize_role(actor.get("role"))
+            if actor.get("blocked") or actor_role == ROLE_AUDITOR:
+                return jsonify(status="error", message="Нет доступа"), 403
             if actor_role == ROLE_PARTNER and get_partner_approval_status(actor) != "approved":
                 return jsonify({"status": "error", "code": "partner_pending_approval", "message": "Ваш аккаунт B2B-партнёра ожидает подтверждения администратором"}), 403
             if actor_role == ROLE_PARTNER:
@@ -857,9 +862,9 @@ def handle_miniapp_order():
                 data["email"] = str(actor.get("email") or data.get("email") or "").strip().lower()
                 if not data.get("phone"):
                     data["phone"] = actor.get("phone") or data.get("client_phone")
-            elif actor_role == ROLE_ADMIN:
+            elif actor_role in (ROLE_ADMIN, ROLE_MANAGER):
                 # Администратор может свободно оформлять заказ как клиент (для себя или от имени клиента)
-                data["created_by_role"] = ROLE_ADMIN
+                data["created_by_role"] = actor_role
                 if not data.get("user_id") or str(data.get("user_id")).strip() in ("", "0"):
                     data["user_id"] = actor.get("id") or data.get("chat_id") or 0
                 if not data.get("email"):

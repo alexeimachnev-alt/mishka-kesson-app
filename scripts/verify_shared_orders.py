@@ -29,6 +29,11 @@ def exercise(stage):
         records = db_load_all_orders()
         assert len(records) == 2 and set(records) == set(api.ACTIVE_ORDERS)
         assert sorted(v["items"][0]["qty"] for v in records.values()) == [55,60]
+        for role in ("manager","auditor"):
+            with patch.object(api, "resolve_authenticated_actor", return_value=dict(role=role,id="404")):
+                rows = client.get("/api/android/orders").json["data"]
+                assert {row["id"] for row in rows} == set(records)
+                assert all("totalSum" in row for row in rows)
         with patch.object(api, "resolve_authenticated_actor", return_value=dict(role="admin",id="100")):
             response = client.get("/api/android/orders")
             assert response.status_code == 200

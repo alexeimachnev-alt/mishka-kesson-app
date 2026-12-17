@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Единая серверная система авторизации, сессий и ролевого доступа (RBAC) ПК «МИШКА».
-Строго 4 роли (ТЗ §5, §19): admin, warehouse (×2), foreman, partner.
+Поддерживает также роли manager и auditor из мобильного API Timeweb.
 """
 from __future__ import annotations
 
@@ -30,22 +30,26 @@ OTP_TTL_SECONDS = int(os.getenv("EMAIL_OTP_TTL", "600"))
 SESSION_TTL_SECONDS = int(os.getenv("AUTH_SESSION_TTL", str(30 * 86400)))
 TELEGRAM_INITDATA_MAX_AGE = int(os.getenv("TELEGRAM_INITDATA_MAX_AGE", str(7 * 86400)))
 
+ROLE_MANAGER = "manager"
+ROLE_AUDITOR = "auditor"
 ROLE_ADMIN = "admin"
 ROLE_WAREHOUSE = "warehouse"
 ROLE_FOREMAN = "foreman"
 ROLE_PARTNER = "partner"
 
-VALID_ROLES = frozenset({ROLE_ADMIN, ROLE_WAREHOUSE, ROLE_FOREMAN, ROLE_PARTNER})
-STAFF_ACCOUNT_ROLES = frozenset({ROLE_ADMIN, ROLE_WAREHOUSE, ROLE_FOREMAN})
+VALID_ROLES = frozenset({ROLE_ADMIN, ROLE_WAREHOUSE, ROLE_FOREMAN, ROLE_PARTNER, ROLE_MANAGER, ROLE_AUDITOR})
+STAFF_ACCOUNT_ROLES = VALID_ROLES - {ROLE_PARTNER}
 STAFF_PRIVILEGED_ROLES = frozenset({ROLE_ADMIN, ROLE_WAREHOUSE})
 STAFF_MANAGE_ROLES = frozenset({ROLE_ADMIN})
-STAFF_MODIFY_ORDER_ROLES = frozenset({ROLE_ADMIN, ROLE_WAREHOUSE})
+STAFF_MODIFY_ORDER_ROLES = frozenset({ROLE_ADMIN, ROLE_WAREHOUSE, ROLE_MANAGER})
 
 
 def normalize_role(raw_role: str) -> str:
     r = str(raw_role or "").strip().lower()
     if r in ("admin", "owner"):
         return ROLE_ADMIN
+    if r in (ROLE_MANAGER, ROLE_AUDITOR):
+        return r
     if r == "warehouse":
         return ROLE_WAREHOUSE
     if r == "foreman":
@@ -74,11 +78,11 @@ def is_privileged_role(role: str) -> bool:
 
 
 def can_manage_orders(role: str) -> bool:
-    return normalize_role(role) in {ROLE_ADMIN, ROLE_WAREHOUSE}
+    return normalize_role(role) in (STAFF_MODIFY_ORDER_ROLES | {ROLE_AUDITOR})
 
 
 def can_modify_orders(role: str) -> bool:
-    return normalize_role(role) in {ROLE_ADMIN, ROLE_WAREHOUSE}
+    return normalize_role(role) in STAFF_MODIFY_ORDER_ROLES
 
 
 def can_manage_finances(role: str) -> bool:
@@ -86,11 +90,11 @@ def can_manage_finances(role: str) -> bool:
 
 
 def can_view_item_prices(role: str) -> bool:
-    return normalize_role(role) in {ROLE_ADMIN, ROLE_PARTNER}
+    return normalize_role(role) in {ROLE_ADMIN, ROLE_PARTNER, ROLE_MANAGER, ROLE_AUDITOR}
 
 
 def can_view_order_totals(role: str) -> bool:
-    return normalize_role(role) in {ROLE_ADMIN, ROLE_PARTNER, ROLE_FOREMAN}
+    return normalize_role(role) in {ROLE_ADMIN, ROLE_PARTNER, ROLE_FOREMAN, ROLE_MANAGER, ROLE_AUDITOR}
 
 
 def can_view_internal_margins(role: str) -> bool:
@@ -216,7 +220,7 @@ def user_payload_from_record(record: dict) -> dict:
     discount = get_user_modifier(uid, email=email, phone=str(record.get("phone") or ""))
     token = record.get("token") or issue_session_token(uid, email=email, role=role)
     approval = get_partner_approval_status(record)
-    can_create_client_order = (role == ROLE_ADMIN) or (role == ROLE_PARTNER and approval == "approved")
+    can_create_client_order = (role in (ROLE_ADMIN, ROLE_MANAGER)) or (role == ROLE_PARTNER and approval == "approved")
     return {
         "id": uid,
         "email": email,
@@ -229,7 +233,7 @@ def user_payload_from_record(record: dict) -> dict:
         "token": token,
         "personalDiscount": discount,
         "canCreateClientOrder": can_create_client_order,
-        "canManageOrders": role in (ROLE_ADMIN, ROLE_WAREHOUSE),
+        "canManageOrders": can_modify_orders(role),
         "canManageFinances": role == ROLE_ADMIN,
         "canViewMountingCards": role in (ROLE_ADMIN, ROLE_FOREMAN),
         "canManageAdmin": role == ROLE_ADMIN,

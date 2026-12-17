@@ -108,8 +108,12 @@ def run():
         order['warehouse_confirmed'] = True
         post(kind='catalog',code=pipe,qty=2)
         assert reserve.called
-        actor.return_value=dict(id='1',role='admin')
+        actor.return_value=dict(id='9',role='auditor')
+        post(403,kind='edit',index=0,qty=10)
+        assert client.post('/api/android/create_order',json={'distance':0}).status_code == 403
+        actor.return_value=dict(id='2',role='manager')
         post(kind='edit',index=0,qty=10)
+        actor.return_value=dict(id='1',role='admin')
         post(kind='edit',index=2,qty=0)
         assert order['works_subtotal'] == work['price'] and amount(order['items'])==12
         assert len(order['collected']) == len(order['items'])
