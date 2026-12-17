@@ -106,7 +106,10 @@ const MobileOrder = (() => {
     try {
       localStorage.setItem(draftsKey(), JSON.stringify({
         fields, goods: currentItems, works: selectedWorks, baseline,
-        assembly: flow.assemblyEnabled, request,
+        assembly: flow.assemblyEnabled,
+        heatHouses: window.heatSelection?.selected(),
+        customHeatLength: byId('heat_cable_length').dataset.userTouched === '1',
+        request,
       }));
     } catch (_) { /* Browsing contexts that disable storage can still place orders. */ }
   }
@@ -129,6 +132,8 @@ const MobileOrder = (() => {
           Array.from(control.options).some(option => option.value === value))) control.value = value;
         if (id === 'equip_type') rebuildTankSelectForEquipType(control.value);
       }
+      if (draft.customHeatLength) byId('heat_cable_length').dataset.userTouched = '1';
+      window.heatSelection?.sync(draft.heatHouses);
       byId('house2_distance_box').style.display = byId('houses_count').value === '2' ? 'block' : 'none';
       const options = new Map(extraCatalogMasterOptions.map(option => [option.value, option.text]));
       currentItems = Array.isArray(draft.goods) ? draft.goods.map(row => {
@@ -151,6 +156,7 @@ const MobileOrder = (() => {
   // Standalone lines are carried forward when the assembly is recalculated.
   function mergeCalculation(generated, previous) {
     if (!flow.assemblyEnabled) return previous;
+    generated = window.normalizeMiniAppAssembly?.(generated) || generated;
     const before = new Map(baseline.map(row => [itemKey(row), row.qty]));
     const edited = new Map(previous.map(row => [itemKey(row), row]));
     const result = generated.map(row => {
@@ -333,6 +339,70 @@ const MobileOrder = (() => {
     save();
   }
 
+  async function repeat(order, button) {
+    if (button.disabled) return;
+    if ((hasSelectedGoods() || hasSelectedWorks()) && !confirm('Заменить текущую корзину составом этого заказа?')) return;
+    const systemRows = new Set(['delivery_truck_fee', 'referral_wallet_bonus', 'work_distance_over_150km']);
+    const items = order.items.filter(item => !systemRows.has(item.item_key) && item.qty > 0);
+    const codes = items.map(item => ({ item_key: item.item_key, qty: item.qty }));
+    const works = items.filter(item => item.is_work || ALL_WORKS.some(work => work.code === item.item_key));
+    const workCodes = new Set(works.map(item => item.item_key));
+    const hasGoods = items.some(item => !workCodes.has(item.item_key));
+    button.disabled = true;
+    const originalLabel = button.textContent;
+    button.textContent = 'Проверяем позиции…';
+    try {
+      const response = await fetch('/api/calc_well', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: 'extras',
+          include_goods: hasGoods,
+          include_works: works.length > 0,
+          items: codes,
+          works_items: codes.filter(row => workCodes.has(row.item_key)),
+          user_id: getCurrentTelegramUserId() || 0,
+          init_data: window.Telegram?.WebApp?.initData || '',
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || result.status !== 'success' || !result.items?.length) {
+        throw new Error(result.message || 'Проверьте наличие позиций в каталоге.');
+      }
+      // A delayed response must not replace a cart after the user has closed history.
+      if (!button.isConnected || byId('history-modal').style.display !== 'block') return;
+      baseline = [];
+      flow.assemblyEnabled = false;
+      currentItems = result.items.filter(item => !item.is_work);
+      for (const key of Object.keys(selectedWorks)) delete selectedWorks[key];
+      for (const item of result.items.filter(row => row.is_work)) {
+        selectedWorks[item.item_key] = (selectedWorks[item.item_key] || 0) + item.qty;
+      }
+      byId('deliveryAddress').value = '';
+      byId('deliveryTime').value = '';
+      byId('pickupDateTime').value = '';
+      deliveryQuote = null;
+      lastRequestedCoords = null;
+      request = null;
+      closeOrderHistory();
+      recalcAndRender();
+      show('cart');
+      feedback('Состав перенесён. Проверьте цены и укажите способ получения.');
+    } catch (error) {
+      if (button.isConnected) {
+        const status = document.createElement('p');
+        status.className = 'order-muted';
+        status.setAttribute('role', 'status');
+        status.textContent = 'Не удалось повторить заказ. ' + (error.message || 'Попробуйте ещё раз.');
+        if (button.nextElementSibling?.getAttribute('role') === 'status') button.nextElementSibling.remove();
+        button.after(status);
+      }
+    } finally {
+      button.disabled = false;
+      button.textContent = originalLabel;
+    }
+  }
+
   function quote() {
     const goods = currentItems.filter(item => item.qty > 0);
     const items = goods.concat(buildWorksItemsForPayload()).map(({ name, qty, unit, price }) => ({
@@ -400,7 +470,7 @@ const MobileOrder = (() => {
         priceReview = null;
         refreshAllTotalsWithDelivery();
       }
-      if (parameterIds.includes(event.target.id)) persist();
+      if (parameterIds.includes(event.target.id) || /^heatHouse[12]$/.test(event.target.id)) persist();
     });
     window.addEventListener('pagehide', save);
     try { window.Telegram?.WebApp?.BackButton?.onClick(back); } catch (_) {}
@@ -408,5 +478,5 @@ const MobileOrder = (() => {
   }
 
   return Object.assign(flow, { init, restore, show, back, sync, syncBackButton, primary, complete,
-    mergeCalculation, renderCatalog, feedback, requestKey, reviewPrice, downloadQuote, isCart: () => page === 'cart', isCatalog: () => page === 'materials' });
+    mergeCalculation, renderCatalog, feedback, requestKey, reviewPrice, downloadQuote, repeat, isCart: () => page === 'cart', isCatalog: () => page === 'materials' });
 })();

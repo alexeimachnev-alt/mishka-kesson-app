@@ -192,7 +192,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!length.dataset.userTouched) length.value = 3 * Math.max(1, selected().length);
     if (desktop) Desk.onCalcHeatToggle();
     else {
-      const manual = isUserEdited ? currentItems.filter(it => !['heat_cable','heat_cable_kit'].includes(it.item_key)) : null;
+      const manual = !document.body.dataset.orderPage && isUserEdited ? currentItems.filter(it => !['heat_cable','heat_cable_kit'].includes(it.item_key)) : null;
       window.calcWell();
       if (manual) {
         const heat = currentItems.filter(it => ['heat_cable','heat_cable_kit'].includes(it.item_key));
@@ -225,18 +225,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Оставляем исходную глубину и в расчёте, и при отправке заказа.
   window.roundLengthCustom = value => Number(value);
+  window.normalizeMiniAppAssembly = function (items) {
+    const rope = items.find(it => it.item_key === 'rope_3mm_304');
+    if (rope) rope.qty = ropeLength(depth.value || 40);
+    const hint = document.getElementById('depth_round_hint');
+    if (hint) hint.textContent = 'Трос: ' + ropeLength(depth.value || 40) + ' м. Труба: глубина + трассы, итог кратен 5 м';
+    const kit = items.find(it => it.item_key === 'heat_cable_kit');
+    if (kit && enabled.checked) {
+      kit.heat_houses = selected();
+      kit.qty = kit.heat_houses.length;
+    }
+    return groupPipes(items);
+  };
   window.recalcAndRender = function () {
-    if (currentItems !== lastItems && !isUserEdited) {
-      const rope = currentItems.find(it => it.item_key === 'rope_3mm_304');
-      if (rope) rope.qty = ropeLength(depth.value || 40);
-      const hint = document.getElementById('depth_round_hint');
-      if (hint) hint.textContent = 'Трос: ' + ropeLength(depth.value || 40) + ' м. Труба: глубина + трассы, итог кратен 5 м';
-      const kit = currentItems.find(it => it.item_key === 'heat_cable_kit');
-      if (kit && enabled.checked) {
-        kit.heat_houses = selected();
-        kit.qty = kit.heat_houses.length;
-      }
-      currentItems = groupPipes(currentItems);
+    if (!document.body.dataset.orderPage && currentItems !== lastItems && !isUserEdited) {
+      currentItems = window.normalizeMiniAppAssembly(currentItems);
       lastItems = currentItems;
     }
     for (const item of currentItems) {
@@ -252,7 +255,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const add = window.addCatalogItem;
   window.addCatalogItem = function () {
     const key = document.getElementById('extraCatalogSelect')?.value;
-    if (key === 'heat_cable' && multi) {
+    if (key === 'heat_cable' && multi && (!document.body.dataset.orderPage || document.body.dataset.orderPage === 'assembly')) {
       choices.scrollIntoView({block:'center'});
       checks[0].focus();
       return;

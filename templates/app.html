@@ -2066,11 +2066,11 @@
 
     <div id="history-list-box" style="max-height:56vh; overflow-y:auto; display:flex; flex-direction:column; gap:10px; margin-bottom:14px;"></div>
 
-    <button class="btn-submit" style="width:100%;" type="button" onclick="closeOrderHistory()">Вернуться к конфигуратору</button>
+    <button class="btn-submit" style="width:100%;" type="button" onclick="closeOrderHistory()">Закрыть историю</button>
   </div>
 
 {% include 'telegram_boot.html' %}
-<script src="/static/js/order-lines.js?v=1"></script>
+<script src="/static/js/order-lines.js?v=2"></script>
 <script src="/static/js/mobile/order-flow.js?v=1"></script>
 <script>
 
@@ -3727,11 +3727,15 @@
               alt="QR-код заказа" src="/api/orders/${encodeURIComponent(ord.order_id)}/qr.svg"></details>` : ''}
           ${ord.items?.length ? `<details><summary>Состав заказа</summary><ul>${ord.items.map(item =>
             `<li>${escapeExtraHtml(item.name || '')} · ${escapeExtraHtml(item.qty)} ${escapeExtraHtml(item.unit || '')}</li>`
-          ).join('')}</ul></details>` : ''}
+          ).join('')}</ul></details>
+            <button type="button" class="order-link" data-repeat-index="${idx}">Повторить заказ</button>` : ''}
         </article>`;
       });
 
       listContainer.innerHTML = html;
+      listContainer.querySelectorAll('[data-repeat-index]').forEach(button => {
+        button.addEventListener('click', () => MobileOrder.repeat(orders[Number(button.dataset.repeatIndex)], button));
+      });
     }
 
     function closeOrderHistory() {
