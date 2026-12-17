@@ -74,7 +74,7 @@ db_save_all_users({'test@example.invalid': {'role':'partner'}})""")
 import os
 from unittest.mock import patch
 with patch('render_storage.check_paths', return_value=(Path(os.environ['MISHKA_DATA_DIR']), Path(os.environ['MISHKA_DB_PATH']))):
-    from app import app
+    from service_entry import app
 from calc_module import ACTIVE_ORDERS
 assert ACTIVE_ORDERS['one']['total_sum']==5500 and ACTIVE_ORDERS['one']['status']=='paid'
 from db_layer import db_save_single_order
