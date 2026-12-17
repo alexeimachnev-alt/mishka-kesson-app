@@ -9,7 +9,8 @@ from flask import Response, redirect
 
 ORIGIN = "https://mishka-kesson-app.onrender.com"
 OLD = "https://rkbperovo.duckdns.org/app"
-TARGET = ORIGIN + "/app?v=menu2"
+RENDER_MENU = ORIGIN + "/app?v=menu2"
+TARGET = "https://mishka.alexeimachnev.workers.dev/app?v=menu2"
 SDK = "https://telegram.org/js/telegram-web-app.js"
 
 
@@ -46,19 +47,19 @@ def migrate_menu(token):
             return
         before = current()
         if before == TARGET:
-            print("[menu] verified Render menu2", flush=True)
+            print("[menu] verified Cloudflare menu2", flush=True)
             return
-        if before not in (OLD, ORIGIN + "/app"):
+        if before not in (OLD, ORIGIN + "/app", RENDER_MENU):
             print("[menu] custom button unchanged", flush=True)
             return
         print("[menu] previous", "Timeweb" if before == OLD else "Render", flush=True)
-        call("setChatMenuButton", menu_button={"type": "web_app", "text": "Заказ",
+        call("setChatMenuButton", menu_button={"type": "web_app", "text": "Оформить заказ",
                                                "web_app": {"url": TARGET}})
         print("[menu] update accepted", flush=True)
-        for delay in (1, 6, 20, 60):
+        for delay in (2, 20, 90, 210, 300):
             sleep(delay)
             if current() == TARGET:
-                print("[menu] verified Render menu2", flush=True)
+                print("[menu] verified Cloudflare menu2", flush=True)
                 return
         print("[menu] update not yet verified", flush=True)
     except Exception:
