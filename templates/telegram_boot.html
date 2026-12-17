@@ -1,0 +1,22 @@
+<!-- Render the interface before waiting for third-party scripts. -->
+<script>
+  try {
+    window.TelegramWebviewProxy?.postEvent('web_app_ready', '{}');
+  } catch (_) {}
+</script>
+<div id="tgBootWait" hidden style="position:fixed;inset:0;z-index:2147483647;background:#10151e;color:white;padding:25vh 24px;text-align:center;font:16px system-ui">
+  <p>Telegram загружается дольше обычного. Проверьте подключение.</p>
+  <button type="button" style="padding:14px 22px" onclick="location.reload()">Повторить</button>
+</div>
+<script>
+  window.mishkaBootTimer = setTimeout(function () {
+    document.getElementById('tgBootWait').hidden = false;
+  }, 9000);
+</script>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script>
+  clearTimeout(window.mishkaBootTimer);
+  document.getElementById('tgBootWait').hidden =
+    !!window.Telegram?.WebApp || !location.hash.includes('tgWebAppData');
+  try { window.Telegram?.WebApp?.ready(); } catch (_) {}
+</script>

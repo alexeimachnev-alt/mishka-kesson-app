@@ -11,9 +11,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="manifest" href="/manifest.json">
   <title>Склад МИШКА</title>
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';" />
-  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';s.onload=function(){if(typeof initOrRefreshDeliveryMap==='function')initOrRefreshDeliveryMap();};document.head.appendChild(s);"></script>
+  <link rel="stylesheet" media="print" onload="this.media='all'" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';" />
+  <script async onload="if(typeof initOrRefreshDeliveryMap==='function')initOrRefreshDeliveryMap()" src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" onerror="var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';s.onload=function(){if(typeof initOrRefreshDeliveryMap==='function')initOrRefreshDeliveryMap();};document.head.appendChild(s);"></script>
   <style>
     /* =========================================================================
        1. DESIGN TOKENS — APPLE iOS DARK MODE × TESLA CONFIGURATOR
@@ -1317,7 +1316,6 @@
     }
 
   </style>
-  <script src="/static/js/order-lines.js?v=1"></script>
 </head>
 <body>
 
@@ -2000,6 +1998,8 @@
     <button class="btn-submit" style="width:100%;" type="button" onclick="closeOrderHistory()">Вернуться к конфигуратору</button>
   </div>
 
+{% include 'telegram_boot.html' %}
+<script src="/static/js/order-lines.js?v=1"></script>
 <script>
 
     let currentOrderMode = 'materials';
