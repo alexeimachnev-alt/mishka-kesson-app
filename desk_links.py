@@ -2,8 +2,8 @@
 import re
 from urllib.parse import urlsplit
 
-DESK_ORIGIN = "https://mishka.alexeimachnev.workers.dev"
-PRODUCTION = {"https://rkbperovo.duckdns.org", "https://mishka-kesson-app.onrender.com", DESK_ORIGIN}
+DESK_ORIGIN = "https://mishka-kesson-app.onrender.com"
+PRODUCTION = {"https://rkbperovo.duckdns.org", "https://mishka.alexeimachnev.workers.dev", DESK_ORIGIN}
 
 
 def desktop_url(base, code):

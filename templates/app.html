@@ -1409,7 +1409,7 @@
         <a href="/staff" class="admin-bar-btn" style="text-decoration:none; border-color:rgba(10,132,255,0.38); background:rgba(10,132,255,0.12); color:#60A5FA;">
           <span>📋 Кабинет</span>
         </a>
-        <a href="/desk" class="admin-bar-btn" onclick="return openDesktopInBrowser(event)" style="text-decoration:none; border-color:rgba(16,185,129,0.42); background:rgba(16,185,129,0.12); color:#34D399;">
+        <a href="https://mishka-kesson-app.onrender.com/desk" class="admin-bar-btn" onclick="return openDesktopInBrowser(event)" style="text-decoration:none; border-color:rgba(16,185,129,0.42); background:rgba(16,185,129,0.12); color:#34D399;">
           <span>🖥 ПК-версия</span>
         </a>
       </div>
@@ -4189,7 +4189,7 @@
     async function openDesktopInBrowser(ev) {
       if (ev && ev.preventDefault) ev.preventDefault();
       const tg = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
-      let targetUrl = window.location.origin + '/desk';
+      let targetUrl = 'https://mishka-kesson-app.onrender.com/desk';
       try {
         const res = await fetch('/api/desk/browser_handoff', {
           method: 'POST',

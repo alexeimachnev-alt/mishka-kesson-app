@@ -63,7 +63,8 @@ with patch('render_miniapp.requests.post') as post, patch('render_miniapp.sleep'
 assert TARGET == "https://mishka.alexeimachnev.workers.dev/app?v=menu2"
 
 from desk_links import DESK_ORIGIN, desktop_url
-for origin in (DESK_ORIGIN, TIMEWEB):
+assert DESK_ORIGIN == RENDER_MENU.split("/app")[0]
+for origin in (DESK_ORIGIN, TIMEWEB, "https://mishka.alexeimachnev.workers.dev"):
     assert desktop_url(origin, "mkh_example") == DESK_ORIGIN + "/desk#handoff=mkh_example"
 with patch("service_entry.requests.request") as send:
     send.return_value.status_code = 200
