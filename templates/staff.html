@@ -374,6 +374,12 @@
             <button type="button" class="btn-secondary" style="width:auto; min-height:36px; padding:4px 12px;" onclick="loadWarehouseOrders()">↻ Обновить</button>
           </div>
           <input type="text" id="whSearchInput" placeholder="Поиск по № заказа, клиенту, адресу..." oninput="renderWarehouseOrders()">
+          <label for="whQueueFilter">Показать заказы</label>
+          <select id="whQueueFilter" onchange="renderWarehouseOrders()">
+            <option value="today">На сегодня</option>
+            <option value="active">Все в работе</option>
+            <option value="all">Все заказы</option>
+          </select>
           <div id="whOrdersList"></div>
         </div>
         <div id="whOrderDetail" class="card hidden"></div>
@@ -705,27 +711,61 @@
         renderWarehouseOrders();
         const openId = autoOpenId || whSelectedOrderId;
         if (openId && whOrders.some(o => String(o.id) === String(openId))) {
-          openWarehouseOrder(openId);
+          openWarehouseOrder(openId, false);
+        } else {
+          whSelectedOrderId = '';
+          document.getElementById('whOrderDetail').classList.add('hidden');
         }
       } catch (e) {
         box.innerHTML = `<div style="color:var(--danger);">${esc(e.message)}</div>`;
       }
     }
 
+    function warehouseGoods(order) {
+      return (order.items || []).map((it, idx) => ({ it, idx }))
+        .filter(({ it }) => !it.isWork && it.category !== 'delivery' && it.category !== 'bonus');
+    }
+
+    function warehouseSchedule(order, today) {
+      const info = order.pickupDateTime || order.deliveryInfo || '';
+      const isoDate = info.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+      const localDate = info.match(/\b(\d{1,2})\.(\d{1,2})(?:\.(\d{4}|\d{2}))?(?![\d.])/);
+      let date = '';
+      if (isoDate) {
+        date = isoDate[0];
+      } else if (localDate) {
+        const [, day, month, year = today.slice(0, 4)] = localDate;
+        const fullYear = year.length === 2 ? '20' + year : year;
+        date = `${fullYear}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+      }
+      const time = info.match(/\b(?:[01]?\d|2[0-3]):[0-5]\d\b/)?.[0];
+      return { today: date === today,
+        time: time?.padStart(5, '0') || '99:99' };
+    }
+
     function renderWarehouseOrders() {
       const box = document.getElementById('whOrdersList');
-      const q = (document.getElementById('whSearchInput')?.value || '').trim().toLowerCase();
-      const rows = whOrders.filter(o => {
-        if (!q) return true;
-        return `${o.id} ${o.clientName || ''} ${o.deliveryAddress || ''} ${o.deliveryInfo || ''}`.toLowerCase().includes(q);
-      });
+      const q = document.getElementById('whSearchInput').value.trim().toLowerCase();
+      const filter = document.getElementById('whQueueFilter').value;
+      const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date());
+      const rows = whOrders.map(order => ({ order, schedule: warehouseSchedule(order, today) }))
+        .filter(({ order, schedule }) => {
+          const status = String(order.internalStatus || '').toLowerCase();
+          if (filter !== 'all' && ['completed', 'cancelled', 'canceled', 'issued', 'delivered'].includes(status)) return false;
+          if (filter === 'today' && !schedule.today) return false;
+          return !q || `${order.id} ${order.clientName || ''} ${order.deliveryAddress || ''} ${order.deliveryInfo || ''}`
+            .toLowerCase().includes(q);
+        });
+      if (filter === 'today') rows.sort((a, b) => a.schedule.time.localeCompare(b.schedule.time));
       if (!rows.length) {
-        box.innerHTML = '<div style="color:var(--text-secondary); text-align:center; padding:12px;">Заказов нет</div>';
+        box.textContent = filter === 'today' && !q
+          ? 'На сегодня заказов нет. Заказы без точной даты доступны в разделе «Все в работе».'
+          : 'Заказов не найдено';
         return;
       }
-      box.innerHTML = rows.map(o => {
-        const goods = (o.items || []).filter(it => !it.isWork && it.category !== 'delivery' && it.category !== 'bonus');
-        const colCnt = goods.filter(it => it.isCollected).length;
+      box.innerHTML = rows.map(({ order: o }) => {
+        const goods = warehouseGoods(o);
+        const colCnt = goods.filter(({ it }) => it.isCollected).length;
         const sel = String(o.id) === String(whSelectedOrderId) ? ' selected' : '';
         return `<div class="order-row${sel}" onclick="openWarehouseOrder('${esc(o.id)}')">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
@@ -733,13 +773,13 @@
             ${statusBadge(o.internalStatus)}
           </div>
           <div class="tabular" style="font-size:0.76rem; color:var(--text-secondary); margin-top:4px;">
-            Собрано: ${colCnt} / ${goods.length} поз. · ${esc(o.deliveryType || '')} · ${esc(o.deliveryAddress || o.deliveryInfo || '')}
+            Собрано: ${colCnt} / ${goods.length} поз. · ${esc(o.deliveryType || '')} · ${esc([o.deliveryAddress, o.pickupDateTime || o.deliveryInfo].filter(Boolean).join(' · '))}
           </div>
         </div>`;
       }).join('');
     }
 
-    function openWarehouseOrder(orderId) {
+    function openWarehouseOrder(orderId, scroll = true) {
       whSelectedOrderId = orderId;
       renderWarehouseOrders();
       const ord = whOrders.find(o => String(o.id) === String(orderId));
@@ -747,10 +787,9 @@
       if (!ord) { box.classList.add('hidden'); return; }
       box.classList.remove('hidden');
 
-      const items = ord.items || [];
-      const goodsRows = items.map((it, idx) => ({ it, idx }))
-        .filter(x => !x.it.isWork && x.it.category !== 'delivery' && x.it.category !== 'bonus');
-      const allCollected = goodsRows.length > 0 && goodsRows.every(x => x.it.isCollected);
+      const goodsRows = warehouseGoods(ord);
+      const collectedCount = goodsRows.filter(({ it }) => it.isCollected).length;
+      const allCollected = goodsRows.length > 0 && collectedCount === goodsRows.length;
 
       box.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -760,15 +799,16 @@
         <div class="sub-box" style="font-size:0.82rem;">
           <div><b>Клиент:</b> ${esc(ord.clientName || '—')} · ${esc(ord.phone || '')}</div>
           <div><b>Получение:</b> ${esc(ord.deliveryType || '—')}</div>
-          <div><b>Адрес / время:</b> ${esc(ord.deliveryAddress || ord.deliveryInfo || '—')}</div>
+          <div><b>Адрес / время:</b> ${esc([ord.deliveryAddress, ord.pickupDateTime || ord.deliveryInfo].filter(Boolean).join(' · ') || '—')}</div>
         </div>
         ${!ord.warehouseConfirmed
           ? `<button type="button" class="btn-primary" style="margin-bottom:10px;" onclick="whConfirmOrder('${esc(ord.id)}')">Подтвердить заказ на складе (резерв)</button>`
           : `<div class="grid-2" style="margin-bottom:10px;">
                <button type="button" class="btn-secondary" onclick="whCollectAll('${esc(ord.id)}')">Отметить всё</button>
-               <button type="button" class="btn-primary btn-success" ${allCollected ? '' : 'style="opacity:0.65;"'} onclick="whMarkCompleted('${esc(ord.id)}')">Заказ собран</button>
+               <button type="button" class="btn-primary btn-success" ${allCollected ? '' : 'disabled'} onclick="whMarkCompleted('${esc(ord.id)}')">Заказ собран</button>
              </div>`}
         <div class="sub-box" style="margin-bottom:0;">
+          <div role="status">Собрано ${collectedCount} из ${goodsRows.length} позиций</div>
           ${goodsRows.map(({ it, idx }) => `
             <label class="check-row">
               <input type="checkbox" ${it.isCollected ? 'checked' : ''} onchange="whToggleItem('${esc(ord.id)}', ${idx}, this.checked)">
@@ -779,7 +819,7 @@
           `).join('') || '<div style="color:var(--text-secondary);">Товарных позиций нет</div>'}
         </div>
       `;
-      box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      if (scroll) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
 
     async function whConfirmOrder(orderId) {
